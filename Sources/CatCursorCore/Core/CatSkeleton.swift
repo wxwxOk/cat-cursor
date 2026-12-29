@@ -197,6 +197,8 @@ public struct CatPose: Equatable, Sendable {
     public var tail: TailParams
     public var eyes: Eyes
     public var mouth: Mouth
+    /// Procedural blend into a flat stretch. Keyframed poses use the standard camera.
+    public var sploot: Double
     public var spinner: Spinner
     public var shadow: Shadow
     public var fx: CatFXState
@@ -215,6 +217,7 @@ public struct CatPose: Equatable, Sendable {
         tail: TailParams = TailParams(),
         eyes: Eyes = Eyes(),
         mouth: Mouth = Mouth(),
+        sploot: Double = 0,
         spinner: Spinner = Spinner(),
         shadow: Shadow = Shadow(),
         fx: CatFXState = CatFXState()
@@ -232,6 +235,7 @@ public struct CatPose: Equatable, Sendable {
         self.tail = tail
         self.eyes = eyes
         self.mouth = mouth
+        self.sploot = sploot
         self.spinner = spinner
         self.shadow = shadow
         self.fx = fx
@@ -337,6 +341,7 @@ public struct CatPose: Equatable, Sendable {
                 phase: mix(a.eyes.phase, b.eyes.phase)
             ),
             mouth: Mouth(open: mix(a.mouth.open, b.mouth.open)),
+            sploot: mix(a.sploot, b.sploot),
             spinner: Spinner(alpha: mix(a.spinner.alpha, b.spinner.alpha), phase: mix(a.spinner.phase, b.spinner.phase)),
             shadow: Shadow(alpha: mix(a.shadow.alpha, b.shadow.alpha), scale: mix(a.shadow.scale, b.shadow.scale)),
             fx: CatFXState(
@@ -536,6 +541,24 @@ public struct SolvedEar: Sendable {
     public let tip: Vec3
 }
 
+/// Orthographic camera shared by the silhouette, joints, markings and ground shadow.
+struct RigCamera: Sendable {
+    static let standard = RigCamera(sinElev: CatRigSpec.sinElev, cosElev: CatRigSpec.cosElev)
+    let sinElev: Double
+    let cosElev: Double
+
+    static func forPose(_ pose: CatPose) -> RigCamera {
+        guard pose.sploot > 0 else { return .standard }
+        let elevation = CatRigSpec.elevationRad + (56 - CatRigSpec.elevationDeg) * CatPose.deg * pose.sploot
+        return RigCamera(sinElev: sin(elevation), cosElev: cos(elevation))
+    }
+
+    @inline(__always)
+    func project(_ v: Vec3) -> (x: Double, y: Double, depth: Double) {
+        (x: v.x, y: v.z * sinElev - v.y * cosElev, depth: v.z * cosElev + v.y * sinElev)
+    }
+}
+
 /// Complete analytical IK solution produced by `CatRigSolver.solve(_:)` (`fA` in `rig.js`).
 public struct SolvedCatRig: Sendable {
     public let root: Vec3
@@ -557,6 +580,8 @@ public struct SolvedCatRig: Sendable {
     public let headAxisZ: Vec3
 
     // Internal solver intermediates used by `CatRenderer` (`e._` in `rig.js`)
+    let camera: RigCamera
+    let torsoScale: Double
     public let frame: CatRootFrame
     public let mid: Vec3
     public let neckCtl: Vec3
@@ -683,11 +708,7 @@ public enum CatRigSolver {
     /// Exact orthographic elevated 22° projection in Canvas 2D Y-down rig space (`dq` in `rig.js`).
     @inline(__always)
     public static func projectRigYDown(_ v: Vec3) -> (x: Double, y: Double, depth: Double) {
-        (
-            x: v.x,
-            y: v.z * CatRigSpec.sinElev - v.y * CatRigSpec.cosElev,
-            depth: v.z * CatRigSpec.cosElev + v.y * CatRigSpec.sinElev
-        )
+        RigCamera.standard.project(v)
     }
 
     /// Solves the complete articulated 3D skeleton for `pose` (`fA` in `rig.js`).
@@ -778,6 +799,11 @@ public enum CatRigSolver {
             let shinDir = ((ik.paw - ik.knee).normalized(fallback: Vec3(0, -1, 0)) + fwd * (isFront ? 0.9 : 0.0)).normalized()
             var footDir = baseFootDir.lerped(to: shinDir, t: liftFactor * 0.85).normalized(fallback: baseFootDir)
             footDir = footDir.lerped(to: Vec3(0, -1, -0.25), t: curlVal * 0.8).normalized(fallback: baseFootDir)
+            if !isFront, pose.sploot > 0 {
+                // Turn out through the side, keeping both soles on the floor.
+                let turn = 2.38 * pose.sploot
+                footDir = footDir.rotated(around: Vec3(0, 1, 0), by: side * turn)
+            }
             var footLocal = ik.paw + footDir * 1.8
             footLocal.y -= 0.2
 
@@ -835,7 +861,9 @@ public enum CatRigSolver {
             let latAxis = tUp.cross(tTan)
             let u = Double(idx) / Double(tailN)
             let waveVal = tailP.wave * sin(tailP.phase - 3.6 * u) * (0.15 + 0.85 * u)
-            let dSide = tailP.curlSide / Double(tailN) + (waveVal - prevWave)
+            // On the floor, the root stays between the hind legs and the tip curls freely.
+            let midU = (Double(idx) - 0.5) / Double(tailN)
+            let dSide = tailP.curlSide / Double(tailN) * mix(1, 3 * midU * midU, pose.sploot) + (waveVal - prevWave)
             let dUp = tailP.curlUp / Double(tailN)
             prevWave = waveVal
 
@@ -922,6 +950,8 @@ public enum CatRigSolver {
             headAxisX: axisX,
             headAxisY: axisY,
             headAxisZ: axisZ,
+            camera: .forPose(pose),
+            torsoScale: clamp(pow(28.0 / max(spineLen, 8.0), 0.25), 0.93, 1.13) * (1 + 0.32 * pose.sploot),
             frame: frame,
             mid: frame.pt(midLocal),
             neckCtl: neckCtlW,

@@ -137,6 +137,7 @@ extension CatClip {
         case .walk: return "行走"
         case .run: return "奔跑"
         case .jump: return "跳跃"
+        case .sploot: return "板鸭趴"
         case .sit: return "坐下"
         case .loading: return "加载"
         case .lieDown: return "趴下"

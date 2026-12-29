@@ -5,8 +5,8 @@ import CoreGraphics
 
 final class CatCursorCoreTests: XCTestCase {
 
-    func testAll18ClipsEvaluateCleanlyAcrossFullPhase() {
-        XCTAssertEqual(CatClip.allCases.count, 18)
+    func testAllClipsEvaluateCleanlyAcrossFullPhase() {
+        XCTAssertEqual(CatClip.allCases.count, 19)
         for clip in CatClip.allCases {
             for frame in 0..<clip.frameCount {
                 let t = Double(frame) / Double(max(1, clip.frameCount - 1))
@@ -237,7 +237,7 @@ final class CatCursorCoreTests: XCTestCase {
     }
 
     func testIdleProgressionThroughSitDrowsyLieDownSleepDeadzoneAndGentleWakeStretch() {
-        let sm = CatStateMachine(initialPosition: CGPoint(x: 200, y: 200))
+        let sm = CatStateMachine(initialPosition: CGPoint(x: 200, y: 200), chooseSploot: { false })
         var seen: Set<CatClip> = []
         var sawDrowsySit = false
 
@@ -281,7 +281,7 @@ final class CatCursorCoreTests: XCTestCase {
     }
 
     func testSitToLieDownToSleepNeverStandsUpOrTwitches() {
-        let sm = CatStateMachine(initialPosition: CGPoint(x: 200, y: 200), pixelsPerUnit: 46.0)
+        let sm = CatStateMachine(initialPosition: CGPoint(x: 200, y: 200), pixelsPerUnit: 46.0, chooseSploot: { false })
         let dt = 1.0 / 60.0
 
         var prevPose: CatPose?
@@ -577,7 +577,7 @@ final class CatCursorCoreTests: XCTestCase {
         }
 
         for coat in CatCoat.allCases {
-            for clip in [CatClip.walk, .jump, .meow, .purrAndTurn, .spinAndFall, .loading, .sleep, .roll] {
+            for clip in [CatClip.walk, .jump, .meow, .purrAndTurn, .spinAndFall, .loading, .sploot, .sleep, .roll] {
                 let pose = CatAnimations.evaluate(clip: clip, progress: 0.45)
                 ctx.clear(CGRect(x: 0, y: 0, width: size, height: size))
                 CatRenderer.draw(
@@ -1017,7 +1017,8 @@ final class CatCursorCoreTests: XCTestCase {
             config: CatBehaviorConfig(idleSleepEnabled: true),
             followMode: .cornerRest,
             pixelsPerUnit: ppu,
-            cornerAnchor: corner
+            cornerAnchor: corner,
+            chooseSploot: { false }
         )
 
         var seenClips: Set<CatClip> = []

@@ -102,6 +102,7 @@ public struct CatPalette: Sendable {
 // MARK: - Thread-Local Reusable SDF & Ellipsoid Scratch Workspace
 
 private final class RigWorkspace {
+    private(set) var camera: RigCamera = .standard
     static let maxEllipsoids = 160
     static let numDirs = 48
     static let partBody = 0
@@ -255,8 +256,8 @@ private final class RigWorkspace {
                 h *= u * u
             }
         }
-        let sinE = CatRigSpec.sinElev
-        let cosE = CatRigSpec.cosElev
+        let sinE = camera.sinElev
+        let cosE = camera.cosElev
 
         part[idx] = UInt8(partId)
         wy[idx] = r.y
@@ -313,6 +314,7 @@ private final class RigWorkspace {
     }
 
     func buildEllipsoids(rig: SolvedCatRig, pose: CatPose, hi: Bool) {
+        camera = rig.camera
         count = 0
         spans.removeAll(keepingCapacity: true)
 
@@ -360,7 +362,7 @@ private final class RigWorkspace {
 
         // 1. Torso & Neck (`FA`)
         var startIdx = count
-        let slScale = min(max(pow(28.0 / max(rig.spineLen, 8.0), 0.25), 0.93), 1.13)
+        let slScale = rig.torsoScale
         let rPelvis = mix(CatRigSpec.bodyPelvis.0, CatRigSpec.bodyPelvis.1, up) * slScale
         let rMid = mix(CatRigSpec.bodyMid.0, CatRigSpec.bodyMid.1, up) * slScale
         let rChest = mix(CatRigSpec.bodyChest.0, CatRigSpec.bodyChest.1, up) * slScale
@@ -731,7 +733,9 @@ private final class RigWorkspace {
         let rootY = pose.root.y
         let up = rig.up
         let crouch = (1.0 - smooth(17.0, 24.0, rig.pelvis.y - rootY)) * (1.0 - smooth(0.2, 0.6, abs(pose.root.roll)))
-        if crouch > 0.02 {
+        // Leave space between the outstretched legs as the belly reaches the floor.
+        let bellyFill = crouch * (1 - pose.sploot)
+        if bellyFill > 0.02 {
             var feet: [(idx: Int, up: Double)] = []
             for sp in spans where sp.rim == 1 && sp.part != Self.partTail {
                 feet.append((sp.b, max(0.0, wy[sp.b] - rootY - 5.0)))
@@ -745,7 +749,7 @@ private final class RigWorkspace {
                             y: feet[m].idx,
                             dirStep: dirStep,
                             smoothK: 0.0,
-                            shrink: 14.0 * (1.0 - crouch) + 1.2 * max(feet[q].up, feet[m].up)
+                            shrink: 14.0 * (1.0 - bellyFill) + 1.2 * max(feet[q].up, feet[m].up)
                         )
                     }
                     if q < 2 && up > 0.05 {
@@ -755,7 +759,7 @@ private final class RigWorkspace {
                             y: feet[q].idx,
                             dirStep: dirStep,
                             smoothK: 0.0,
-                            shrink: 14.0 * (1.0 - crouch * up) + 1.2 * feet[q].up
+                            shrink: 14.0 * (1.0 - bellyFill * up) + 1.2 * feet[q].up
                         )
                     }
                 }
@@ -795,8 +799,8 @@ private final class RigWorkspace {
         blurGrid(&mergedSDF, passes: blurCount(1.7))
 
         // Restore crisp pointed ear tips & smooth-min merge tail
-        let tipL = CatRigSolver.projectRigYDown(rig.earL.tip)
-        let tipR = CatRigSolver.projectRigYDown(rig.earR.tip)
+        let tipL = camera.project(rig.earL.tip)
+        let tipR = camera.project(rig.earR.tip)
         let gw = gridW
         let gh = gridH
         let x0 = gridX0
@@ -988,7 +992,8 @@ public enum CatRenderer {
         let palette = CatPalette.palette(for: options.coat)
         let rigScale = CatProjection.rigScale(for: pixelsPerUnit)
         let anchorX = rect.midX
-        let anchorY = rect.midY - CGFloat(pixelsPerUnit * CatProjection.renderAnchorYFactor)
+        // Keep the longer overhead footprint centered as the front legs reach forward.
+        let anchorY = rect.midY - CGFloat(pixelsPerUnit * (CatProjection.renderAnchorYFactor - 0.32 * pose.sploot))
 
         // Effective pixel density scale (`A` in `uV`), measured BEFORE applying `rigScale`
         let ctm = ctx.ctm
@@ -1009,13 +1014,14 @@ public enum CatRenderer {
             (Double(anchorY) - Double(rect.minY)) / rigScale
         )
 
+        let rig = CatRigSolver.solve(pose)
+
         // 0. Optional turntable platform (matching Mechanism view in `ui.js`)
         if options.showPlatform {
-            drawPlatform(in: ctx, activeDir: options.platformActiveDirection)
+            drawPlatform(in: ctx, activeDir: options.platformActiveDirection, camera: rig.camera)
         }
 
         // Solve 3D skeleton IK & build initial low-res ellipsoids for ground shadow
-        let rig = CatRigSolver.solve(pose)
         let ws = RigWorkspace.current()
         ws.buildEllipsoids(rig: rig, pose: pose, hi: false)
 
@@ -1066,6 +1072,27 @@ public enum CatRenderer {
             ctx.restoreGState()
         }
 
+        // The two forelegs lie at equal depth, so the usual depth rim fades out between them.
+        if pose.sploot > 0.7 {
+            let facing = rig.frame.dir(Vec3(0, 0, 1)).z
+            let opacity = smooth(0.7, 1, pose.sploot) * smooth(0.75, 0.98, facing)
+            let elbow = rig.legFL.knee.lerped(to: rig.legFR.knee, t: 0.5)
+            let toe = rig.legFL.toe.lerped(to: rig.legFR.toe, t: 0.5)
+            let pts = (0...8).map { i in
+                let pt = rig.camera.project(elbow.lerped(to: toe, t: Double(i) / 8))
+                return (pt.x, pt.y)
+            }
+            ctx.saveGState()
+            ctx.addPath(furPath)
+            ctx.clip()
+            ctx.setAlpha(opacity)
+            ctx.setFillColor(palette.rim)
+            drawTaperedInkLine(in: ctx, pts: pts) { u in
+                max(1.1, 1.1 / effScale) * smooth(0, 0.32, u)
+            }
+            ctx.restoreGState()
+        }
+
         // 7. 3D geodesic skull decals (eyes, mouth/tongue/fangs, forehead loading spinner)
         drawFace(in: ctx, ws: ws, rig: rig, pose: pose, palette: palette, effScale: effScale, hi: hi)
 
@@ -1105,9 +1132,9 @@ public enum CatRenderer {
 
     // MARK: - Mechanism Turntable Platform (`ui.js`)
 
-    private static func drawPlatform(in ctx: CGContext, activeDir: Int?) {
+    private static func drawPlatform(in ctx: CGContext, activeDir: Int?, camera: RigCamera) {
         let r = 66.0
-        let ry = r * CatRigSpec.sinElev
+        let ry = r * camera.sinElev
         ctx.saveGState()
         ctx.setFillColor(CGColor(srgbRed: 0.878, green: 0.878, blue: 0.867, alpha: 1.0)) // #e0e0dd
         ctx.fillEllipse(in: CGRect(x: -r, y: -ry, width: r * 2, height: ry * 2))
@@ -1123,9 +1150,9 @@ public enum CatRenderer {
         for (idx, a) in compassYaws.enumerated() {
             let isActive = (activeDir == idx)
             let px = sin(a) * ringR
-            let py = cos(a) * ringR * CatRigSpec.sinElev
+            let py = cos(a) * ringR * camera.sinElev
             let dr = isActive ? 5.2 : 2.6
-            let dry = dr * CatRigSpec.sinElev
+            let dry = dr * camera.sinElev
             ctx.setFillColor(
                 isActive
                     ? CGColor(srgbRed: 0.914, green: 0.710, blue: 0.227, alpha: 1.0)
@@ -1149,7 +1176,7 @@ public enum CatRenderer {
         let n = RigWorkspace.numDirs
 
         ctx.saveGState()
-        ctx.scaleBy(x: 1.0, y: CGFloat(CatRigSpec.sinElev))
+        ctx.scaleBy(x: 1.0, y: CGFloat(ws.camera.sinElev))
 
         for e in 0..<ws.count {
             let base = e * n
@@ -1253,7 +1280,7 @@ public enum CatRenderer {
             let dMin: Double = rimKind == 3 ? 5.0 : (rimKind == 2 ? 0.8 : 0.6)
             let dMax: Double = rimKind == 3 ? 14.0 : (rimKind == 2 ? 5.0 : 3.6)
             let earTip: (x: Double, y: Double, depth: Double)? = rimKind == 3
-                ? CatRigSolver.projectRigYDown(sp.part == RigWorkspace.partEarL ? rig.earL.tip : rig.earR.tip)
+                ? rig.camera.project(sp.part == RigWorkspace.partEarL ? rig.earL.tip : rig.earR.tip)
                 : nil
 
             let loops = ws.marchingSquares(
@@ -1403,12 +1430,12 @@ public enum CatRenderer {
             let hidden: Int // 0 visible, 1 backfacing, 2 occluded
         }
 
-        let sinE = CatRigSpec.sinElev
-        let cosE = CatRigSpec.cosElev
+        let sinE = ws.camera.sinElev
+        let cosE = ws.camera.cosElev
 
         func eval(_ k: Double) -> EvalPt {
             let s = sampleAt(k)
-            let q = CatRigSolver.projectRigYDown(s.p)
+            let q = ws.camera.project(s.p)
             let hidden: Int
             if s.n.y * sinE + s.n.z * cosE < -0.12 {
                 hidden = 1
@@ -1453,8 +1480,8 @@ public enum CatRenderer {
                     var hw = halfWidth * visScale * (taper ? pow(max(0.0, 1.0 - pt.k * pt.k), 0.6) : 1.0)
                     if taper && startCut { hw *= min(1.0, dists[i] / endFade).squareRoot() }
                     if taper && endCut { hw *= min(1.0, (totalLen - dists[i]) / endFade).squareRoot() }
-                    let pA = CatRigSolver.projectRigYDown(pt.s.p + pt.s.t * hw)
-                    let pB = CatRigSolver.projectRigYDown(pt.s.p - pt.s.t * hw)
+                    let pA = ws.camera.project(pt.s.p + pt.s.t * hw)
+                    let pB = ws.camera.project(pt.s.p - pt.s.t * hw)
                     sideA.append(CGPoint(x: pA.x, y: pA.y))
                     sideB.append(CGPoint(x: pB.x, y: pB.y))
                 }
@@ -1530,7 +1557,7 @@ public enum CatRenderer {
 
         // Torso stripes
         let up = rig.up
-        let slScale = clamp(pow(28.0 / max(rig.spineLen, 8.0), 0.25), 0.93, 1.13)
+        let slScale = rig.torsoScale
         let rPelvis = mix(14.8, 19.0, up) * slScale
         let rMid = mix(14.4, 19.0, up) * slScale
         let rChest = mix(14.6, 16.4, up) * slScale
@@ -1582,7 +1609,7 @@ public enum CatRenderer {
 
         // Tail stripes & tip
         let tailN = CatRigSpec.tailN
-        let viewUp = Vec3(0, CatRigSpec.sinElev, CatRigSpec.cosElev)
+        let viewUp = Vec3(0, rig.camera.sinElev, rig.camera.cosElev)
         for u in [2.5, 4.7, 6.9, 9.1] {
             let idx = Int(floor(u))
             let pos = rig.tail[idx].lerped(to: rig.tail[idx + 1], t: u - Double(idx))
@@ -1595,12 +1622,12 @@ public enum CatRenderer {
         }
         ctx.fillPath()
 
-        let tipProj = CatRigSolver.projectRigYDown(rig.tail[tailN])
+        let tipProj = rig.camera.project(rig.tail[tailN])
         if ws.depthAt(x: tipProj.x, y: tipProj.y, skipMask: 1 << RigWorkspace.partTail) < tipProj.depth + 1.0 {
             ctx.beginPath()
             for u in [10.9, 11.4, 12.0] {
                 let idx = min(tailN - 1, Int(floor(u)))
-                let pt = CatRigSolver.projectRigYDown(rig.tail[idx].lerped(to: rig.tail[idx + 1], t: u - Double(idx)))
+                let pt = rig.camera.project(rig.tail[idx].lerped(to: rig.tail[idx + 1], t: u - Double(idx)))
                 let r = SolvedCatRig.tailRadius(u) + 0.9
                 ctx.move(to: CGPoint(x: pt.x + r, y: pt.y))
                 ctx.addArc(center: CGPoint(x: pt.x, y: pt.y), radius: CGFloat(r), startAngle: 0, endAngle: CGFloat(tau), clockwise: false)
@@ -1665,19 +1692,19 @@ public enum CatRenderer {
 
     /// Subtle white chest bib & paw mittens for the Tuxedo coat, clipped cleanly inside the SDF silhouette.
     private static func drawTuxedoMarkings(in ctx: CGContext, rig: SolvedCatRig) {
-        let sinE = CatRigSpec.sinElev
-        let cosE = CatRigSpec.cosElev
+        let sinE = rig.camera.sinElev
+        let cosE = rig.camera.cosElev
         let forwardDot = rig.headAxisZ.y * sinE + rig.headAxisZ.z * cosE
         ctx.setFillColor(CGColor(srgbRed: 0.965, green: 0.965, blue: 0.955, alpha: 1.0))
 
         if forwardDot > 0.05 {
-            let bibPos = CatRigSolver.projectRigYDown(rig.chest + rig.headAxisZ.normalized() * 8.0 + Vec3(0, -3.5, 0))
+            let bibPos = rig.camera.project(rig.chest + rig.headAxisZ.normalized() * 8.0 + Vec3(0, -3.5, 0))
             let rx = 8.5 * min(1.0, forwardDot * 1.4)
             let ry = 10.5
             ctx.fillEllipse(in: CGRect(x: bibPos.x - rx, y: bibPos.y - ry, width: rx * 2, height: ry * 2))
         }
         for leg in [rig.legFL, rig.legFR, rig.legBL, rig.legBR] {
-            let p = CatRigSolver.projectRigYDown(leg.foot)
+            let p = rig.camera.project(leg.foot)
             ctx.fillEllipse(in: CGRect(x: p.x - 4.4, y: p.y - 3.6, width: 8.8, height: 7.2))
         }
     }
@@ -1702,8 +1729,8 @@ public enum CatRenderer {
         let hx = rig.headAxisX
         let hy = rig.headAxisY
         let hz = rig.headAxisZ
-        let sinE = CatRigSpec.sinElev
-        let cosE = CatRigSpec.cosElev
+        let sinE = rig.camera.sinElev
+        let cosE = rig.camera.cosElev
 
         let h = sin(az) * cos(el)
         let g = sin(el)
@@ -1935,8 +1962,8 @@ public enum CatRenderer {
         }
 
         // 3. Forehead 8-spoke loading spinner
-        let sinE = CatRigSpec.sinElev
-        let cosE = CatRigSpec.cosElev
+        let sinE = rig.camera.sinElev
+        let cosE = rig.camera.cosElev
         let spinVis = clamp(pose.spinner.alpha, 0.0, 1.0) * smooth(-0.5, -0.15, rig.headAxisZ.y * sinE + rig.headAxisZ.z * cosE)
         if spinVis > 0.01 {
             let decal = makeSkullDecal(ws: ws, rig: rig, az: 0, el: CatRigSpec.spinEl, depthBias: 5.0)
@@ -2076,7 +2103,7 @@ public enum CatRenderer {
         }
         let rx = (textWidth * 0.5 + 10.5) * scale
         let ry = 13.6 * scale
-        let head2D = CatRigSolver.projectRigYDown(rig.head)
+        let head2D = rig.camera.project(rig.head)
         let biasX = clamp(rig.headAxisZ.x / CatRigSpec.headScale * 1.5, -1.0, 1.0)
         var bx = head2D.x + biasX * 24.0
         var by = head2D.y - 53.5 - 4.0 * loud
@@ -2206,7 +2233,7 @@ public enum CatRenderer {
         let gPhase = fx.phase - floor(fx.phase)
         let isFront = layer == .front
         let isBack = layer == .back
-        let head2D = CatRigSolver.projectRigYDown(rig.head)
+        let head2D = rig.camera.project(rig.head)
 
         ctx.saveGState()
         defer { ctx.restoreGState() }
@@ -2225,7 +2252,7 @@ public enum CatRenderer {
             for st in stars {
                 let behindHead = st.z < rig.head.z
                 if behindHead ? !isBack : !isFront { continue }
-                let pt = CatRigSolver.projectRigYDown(st)
+                let pt = rig.camera.project(st)
                 let rad = 4.1 * (0.85 + 0.15 * (st.z - rig.head.z) / orbitR) * mix(0.4, 1.0, fx.stars)
                 ctx.saveGState()
                 ctx.setAlpha(CGFloat(clamp(fx.stars * 1.5, 0, 1)))
@@ -2312,7 +2339,7 @@ public enum CatRenderer {
 
         // 5. Flanking purr vibration arcs (back layer)
         if isBack && fx.purr > 0.01 {
-            let body2D = CatRigSolver.projectRigYDown(rig.chest.lerped(to: rig.head, t: 0.15))
+            let body2D = rig.camera.project(rig.chest.lerped(to: rig.head, t: 0.15))
             let leftEdge = min(rig.pelvis.x - 17.0, min(rig.chest.x - 18.0, head2D.x - 24.0))
             let rightEdge = max(rig.pelvis.x + 17.0, max(rig.chest.x + 18.0, head2D.x + 24.0))
             ctx.setLineCap(.round)
@@ -2350,8 +2377,8 @@ public enum CatRenderer {
             let strikes: [(Double, Vec3)] = both
                 ? [(max(impL, impR), rig.legFL.foot.lerped(to: rig.legFR.foot, t: 0.5))]
                 : [(impL, rig.legFL.foot), (impR, rig.legFR.foot)]
-            let sinE = CatRigSpec.sinElev
-            let cosE = CatRigSpec.cosElev
+            let sinE = rig.camera.sinElev
+            let cosE = rig.camera.cosElev
             let coreInk = CGColor(srgbRed: 0.169, green: 0.169, blue: 0.169, alpha: 1.0) // #2b2b2b
 
             for (strength, foot) in strikes where strength >= 0.01 {
@@ -2402,7 +2429,7 @@ public enum CatRenderer {
             ctx.setLineWidth(CGFloat(max(1.1, 1.4 * invScale)))
             ctx.beginPath()
             for (i, v) in pts.enumerated() {
-                let p = CatRigSolver.projectRigYDown(v)
+                let p = rig.camera.project(v)
                 if i == 0 { ctx.move(to: CGPoint(x: p.x, y: p.y)) } else { ctx.addLine(to: CGPoint(x: p.x, y: p.y)) }
             }
             ctx.strokePath()
@@ -2411,7 +2438,7 @@ public enum CatRenderer {
             ctx.setFillColor(white)
             ctx.setLineWidth(CGFloat(max(0.5, 0.7 * invScale)))
             for v in pts {
-                let p = CatRigSolver.projectRigYDown(v)
+                let p = rig.camera.project(v)
                 ctx.beginPath()
                 ctx.addArc(center: CGPoint(x: p.x, y: p.y), radius: r, startAngle: 0, endAngle: CGFloat(tau), clockwise: false)
                 ctx.drawPath(using: .fillStroke)

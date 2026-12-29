@@ -269,7 +269,7 @@ private struct MechanismInspectorRootView: View {
             VStack(spacing: 9) {
                 clipRow([.idle, .walk, .run, .jump, .sit, .loading])
                 clipRow([.lieDown, .sleep, .wakeUp, .leftPaw, .rightPaw, .bothPaws])
-                clipRow([.drag, .spinAndFall, .purrAndTurn, .stretch, .meow, .roll])
+                clipRow([.sploot, .drag, .spinAndFall, .purrAndTurn, .stretch, .meow, .roll])
             }
             .padding(.horizontal, 20)
 

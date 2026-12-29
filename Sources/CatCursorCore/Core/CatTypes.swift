@@ -1,13 +1,14 @@
 import Foundation
 import CoreGraphics
 
-/// All animation clips matching the cat-cursor-xi.vercel.app CatClips catalog (plus Drag & Jump).
+/// All animation clips matching the cat-cursor-xi.vercel.app CatClips catalog (plus Drag, Jump and Sploot).
 public enum CatClip: String, CaseIterable, Codable, Sendable, Identifiable {
     case idle
     case walk
     case run
     case jump
     case sit
+    case sploot
     case loading
     case lieDown
     case sleep
@@ -31,6 +32,7 @@ public enum CatClip: String, CaseIterable, Codable, Sendable, Identifiable {
         case .run: return "Run"
         case .jump: return "Jump"
         case .sit: return "Sit"
+        case .sploot: return "Sploot"
         case .loading: return "Loading"
         case .lieDown: return "Lie down"
         case .sleep: return "Sleep"
@@ -47,7 +49,7 @@ public enum CatClip: String, CaseIterable, Codable, Sendable, Identifiable {
         }
     }
 
-    /// Exact logical frame count from cat-cursor-xi.vercel.app `CatClips` (plus Jump).
+    /// Exact logical frame count from cat-cursor-xi.vercel.app `CatClips` (plus Jump and Sploot).
     public var frameCount: Int {
         switch self {
         case .idle: return 32
@@ -55,6 +57,7 @@ public enum CatClip: String, CaseIterable, Codable, Sendable, Identifiable {
         case .run: return 12
         case .jump: return 24
         case .sit: return 32
+        case .sploot: return 128
         case .loading: return 32
         case .lieDown: return 32
         case .sleep: return 32
@@ -71,7 +74,7 @@ public enum CatClip: String, CaseIterable, Codable, Sendable, Identifiable {
         }
     }
 
-    /// Exact playback duration in seconds from cat-cursor-xi.vercel.app `CatClips` (plus Jump).
+    /// Exact playback duration in seconds from cat-cursor-xi.vercel.app `CatClips` (plus Jump and Sploot).
     public var duration: Double {
         switch self {
         case .idle: return 4.0
@@ -79,6 +82,7 @@ public enum CatClip: String, CaseIterable, Codable, Sendable, Identifiable {
         case .run: return 0.44
         case .jump: return 0.74
         case .sit: return 4.0
+        case .sploot: return 6.4
         case .loading: return 3.2
         case .lieDown: return 2.1
         case .sleep: return 3.6
@@ -98,7 +102,7 @@ public enum CatClip: String, CaseIterable, Codable, Sendable, Identifiable {
     /// Whether this clip loops continuously rather than finishing as a one-shot action.
     public var loops: Bool {
         switch self {
-        case .idle, .walk, .run, .sit, .loading, .sleep, .stretch, .roll, .drag:
+        case .idle, .walk, .run, .sit, .sploot, .loading, .sleep, .stretch, .roll, .drag:
             return true
         case .jump, .lieDown, .wakeUp, .leftPaw, .rightPaw, .bothPaws, .spinAndFall, .purrAndTurn, .meow:
             return false

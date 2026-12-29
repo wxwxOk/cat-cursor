@@ -36,6 +36,8 @@ public enum CatAnimations {
             return evaluateJump(progress: t)
         case .sit:
             return evalSit(t)
+        case .sploot:
+            return evalSploot(t)
         case .loading:
             return evalLoading(t)
         case .lieDown:
@@ -731,6 +733,56 @@ public enum CatAnimations {
         v.spinner.alpha = 1.0
         v.spinner.phase = frac(0.75 + 4.0 * q)
         return v
+    }
+
+    // MARK: - Sploot
+
+    // The entry plays only once. The loop below keeps all four paws planted.
+    static func settleIntoSploot(from start: CatPose, to end: CatPose, progress q: Double) -> CatPose {
+        var p = CatPose.lerp(start, end, t: ss(0.04, 0.89, q))
+        func slide(_ a: CatPose.LegTarget, _ b: CatPose.LegTarget, _ u: Double) -> CatPose.LegTarget {
+            .init(x: mix(a.x, b.x, u), y: mix(a.y, b.y, u) + 1.3 * sin(.pi * u),
+                  z: mix(a.z, b.z, u), curl: mix(a.curl, b.curl, u))
+        }
+        p.legFL = slide(start.legFL, end.legFL, ss(0.02, 0.55, q))
+        p.legFR = slide(start.legFR, end.legFR, ss(0.08, 0.61, q))
+        p.legBL = slide(start.legBL, end.legBL, ss(0.31, 0.93, q))
+        p.legBR = slide(start.legBR, end.legBR, ss(0.38, 1, q))
+        p.chest.y = mix(start.chest.y, end.chest.y, ss(0.04, 0.68, q))
+        p.pelvis.y = mix(start.pelvis.y, end.pelvis.y, ss(0.4, 0.98, q)) + 2 * bump(q, 0.46, 0.29)
+        p.sploot = mix(start.sploot, end.sploot, ss(0.21, 0.9, q))
+        p.head.y -= 3.5 * bump(q, 0.69, 0.27)
+        return p
+    }
+
+    private static func evalSploot(_ q: Double) -> CatPose {
+        var p = CatPose.rest()
+        let breath = 0.5 - 0.5 * cosTau(2 * q)
+        let glance = bump(q, 0.38, 0.16) - 0.7 * bump(q, 0.80, 0.13)
+        p.sploot = 1
+        p.root.yaw = 40 * deg
+        p.pelvis = .init(y: 11 + 0.35 * breath, z: -24)
+        p.chest = .init(y: 12 + 0.95 * breath, z: 16)
+        p.head = .init(y: 34 + 0.9 * breath, z: 28, yaw: (5 + 5 * glance) * deg,
+                       pitch: (-39 + 1.4 * breath) * deg, roll: (2 + 3 * glance) * deg)
+        p.legFL = .init(x: 6.1, z: 46)
+        p.legFR = .init(x: -6.1, z: 46)
+        p.legBL = .init(x: 20, z: -48)
+        p.legBR = .init(x: -20, z: -48)
+        p.eyes.open = 1 - bump(q, 0.29, 0.034) - 0.86 * bump(q, 0.71, 0.026)
+        p.eyes.lookX = 0.20 * glance
+        p.eyes.lookY = 0.12
+        p.earL.splay += (5 + 11 * bump(q, 0.49, 0.032)) * deg
+        p.earR.splay += (5 + 8 * bump(q, 0.84, 0.028)) * deg
+
+        // Small motion at the tail root, followed by a wider, delayed flick at the tip.
+        let sweep = 3 * q + 0.085 * sinTau(q)
+        p.tail = .init(lift: -13 * deg, side: 6 * deg * sinTau(sweep),
+                       curlUp: (15 + 9 * cosTau(sweep - 0.1)) * deg,
+                       curlSide: (119 * sinTau(sweep - 0.06) + 14 * sinTau(2 * q)) * deg,
+                       wave: 0.08, phase: tau * sweep)
+        p.shadow.scale = 1.05
+        return p
     }
 
     // MARK: - 6. Sleep (`Wq`)

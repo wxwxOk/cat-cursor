@@ -225,6 +225,7 @@ public final class CatStateMachine: @unchecked Sendable {
     public private(set) var rollCurl: Double = 0.0
 
     public var config: CatBehaviorConfig
+    private let chooseSploot: @Sendable () -> Bool
 
     private var followMode: CursorFollowMode = .onPointer
     private var pixelsPerUnit: Double = 34.0
@@ -334,8 +335,10 @@ public final class CatStateMachine: @unchecked Sendable {
         pixelsPerUnit: Double = 34.0,
         cornerAnchor: CGPoint? = nil,
         cornerEnvironment: CornerEnvironment? = nil,
-        cornerSeed: UInt64? = nil
+        cornerSeed: UInt64? = nil,
+        chooseSploot: @escaping @Sendable () -> Bool = { Bool.random() }
     ) {
+        self.chooseSploot = chooseSploot
         self.pointerPosition = initialPosition
         self.previousPointerPosition = initialPosition
         self.sleepAnchorPointer = initialPosition
@@ -553,6 +556,11 @@ public final class CatStateMachine: @unchecked Sendable {
         typingAvoidanceWatchingYaw = TypingAvoidanceGeometry.watchingYaw(from: safeAnchor, toward: zone.focusPoint)
         isAvoidingTypingInput = true
 
+        // A new keystroke also interrupts a sploot beside the same input.
+        if currentClip == .sploot {
+            switchClip(to: .sit, blendDuration: 0.32)
+        }
+
         if enteringAvoidance || anchorChanged {
             cancelCornerActivity()
             isFascinatedTracking = false
@@ -607,7 +615,7 @@ public final class CatStateMachine: @unchecked Sendable {
         cornerPhaseElapsed = 0.0
         isDrowsySitting = false
         drowsySitFactor = 0.0
-        if currentClip == .sleep || currentClip == .lieDown || activeOneShot == .wakeUp {
+        if currentClip == .sleep || currentClip == .lieDown || currentClip == .sploot || activeOneShot == .wakeUp {
             activeOneShot = nil
             switchClip(to: .idle, blendDuration: 0.08)
         }
@@ -765,6 +773,8 @@ public final class CatStateMachine: @unchecked Sendable {
             activeOneShot = nil
             switchClip(to: .roll)
             pendingCues.append(.rollWhoosh)
+        case .sploot:
+            enterSploot()
         case .lieDown:
             enterLieDown(fromSitting: wasSitting, drowsyFactor: priorDrowsyFactor)
         case .sleep:
@@ -838,7 +848,7 @@ public final class CatStateMachine: @unchecked Sendable {
         let sleepDrift = hypot(Double(pointerPosition.x - sleepAnchorPointer.x), Double(pointerPosition.y - sleepAnchorPointer.y))
         let suppressedBySleepDeadzone = !isCornerRestMode && !isAvoidingTypingInput && isRestingAsleep && sleepDrift < 8.5
 
-        let isRestingSitting = (currentClip == .sit) && activeOneShot == nil && !isDragging && rollStage == .inactive
+        let isRestingSitting = (currentClip == .sit || currentClip == .sploot) && activeOneShot == nil && !isDragging && rollStage == .inactive
         let sitDrift = hypot(Double(pointerPosition.x - sitAnchorPointer.x), Double(pointerPosition.y - sitAnchorPointer.y))
         let suppressedBySitDeadzone = !isCornerRestMode && !isAvoidingTypingInput && isRestingSitting && sitDrift < 3.0
 
@@ -1589,6 +1599,11 @@ public final class CatStateMachine: @unchecked Sendable {
             rawPose = CatAnimations.evaluate(clip: currentClip, progress: progress, yaw: yaw, ambientTime: clock)
         }
 
+        // Keep the resting view nearly frontal, including when watching a text field.
+        if currentClip == .sploot {
+            rawPose.root.yaw += Self.canonicalRestYaw - yaw
+        }
+
         // Layer 1: Smooth drowsy half-lidded Sit expression and seamless eyelid carry-over into Lie down
         if currentClip == .sit && drowsySitFactor > 0.001 {
             let maxOpen = 1.0 - 0.58 * drowsySitFactor
@@ -1633,7 +1648,9 @@ public final class CatStateMachine: @unchecked Sendable {
         }
         // Smooth C2 quintic easing for silky Sit / Idle / Walk transitions (matches `controller.js` `lV`)
         let easedBlend = smoothQuintic(blendProgress)
-        var finalPose = CatAnimations.blend(previousPose, rawPose, weight: easedBlend)
+        var finalPose = currentClip == .sploot && blendProgress < 1
+            ? CatAnimations.settleIntoSploot(from: previousPose, to: rawPose, progress: blendProgress)
+            : CatAnimations.blend(previousPose, rawPose, weight: easedBlend)
         // Store pre-overlay pose for future blend transitions (matches `controller.js` `_q.set(Xq)` before `MA`/`X`)
         lastEvaluatedPose = finalPose
 
@@ -1839,18 +1856,13 @@ public final class CatStateMachine: @unchecked Sendable {
         }
 
         if config.idleSleepEnabled && perchState == .settled {
-            if currentClip == .sleep {
+            if currentClip == .sleep || currentClip == .sploot {
                 isDrowsySitting = false
                 drowsySitFactor = 0.0
                 return
             }
             if idleDuration >= 3.6 {
-                let wasSitting = (currentClip == .sit)
-                let priorDrowsyFactor = wasSitting ? drowsySitFactor : 0.0
-                isDrowsySitting = false
-                drowsySitFactor = 0.0
-                sleepAnchorPointer = pointerPosition
-                enterLieDown(fromSitting: wasSitting, drowsyFactor: priorDrowsyFactor)
+                enterIdleRest()
                 return
             }
             if idleDuration >= 1.0 {
@@ -1875,18 +1887,13 @@ public final class CatStateMachine: @unchecked Sendable {
     /// the input box only after a longer typing pause.
     private func selectTypingAvoidanceClip() {
         if config.idleSleepEnabled {
-            if currentClip == .sleep {
+            if currentClip == .sleep || currentClip == .sploot {
                 isDrowsySitting = false
                 drowsySitFactor = 0.0
                 return
             }
             if typingAvoidanceIdleClock >= 8.0 && idleDuration >= 8.0 {
-                let wasSitting = (currentClip == .sit)
-                let priorDrowsyFactor = wasSitting ? drowsySitFactor : 0.0
-                isDrowsySitting = false
-                drowsySitFactor = 0.0
-                sleepAnchorPointer = pointerPosition
-                enterLieDown(fromSitting: wasSitting, drowsyFactor: priorDrowsyFactor)
+                enterIdleRest()
                 return
             }
             if idleDuration >= 1.2 {
@@ -1925,6 +1932,20 @@ public final class CatStateMachine: @unchecked Sendable {
         let slot = cornerCycleIndex % awakeDurations.count
         let sitEnd = awakeDurations[slot]
         let napDuration = napDurations[slot]
+
+        if currentClip == .sploot {
+            if !config.idleSleepEnabled || cornerPhaseElapsed >= napDuration {
+                // Resume the corner schedule without the sleeping cat's wake-up stretch.
+                if config.idleSleepEnabled { cornerCycleIndex += 1 }
+                cornerWantsNap = false
+                cornerPhaseElapsed = 0
+                cornerNextActivityDelay = cornerPRNG.nextDouble(in: 3.6...5.4)
+                idleDuration = 2.5
+                sitAnchorPointer = pointerPosition
+                switchClip(to: .sit, blendDuration: 0.75)
+            }
+            return
+        }
 
         // Autonomous Dock hopping loop when environment is provided and corner play is enabled
         if config.cornerPlayEnabled, let env = cornerEnvironment, !cornerWantsNap {
@@ -1988,13 +2009,8 @@ public final class CatStateMachine: @unchecked Sendable {
                 return
             }
             if idleDuration >= sitEnd {
-                let wasSitting = (currentClip == .sit)
-                let priorDrowsyFactor = wasSitting ? drowsySitFactor : 0.0
-                isDrowsySitting = false
-                drowsySitFactor = 0.0
                 cornerPhaseElapsed = 0.0
-                sleepAnchorPointer = pointerPosition
-                enterLieDown(fromSitting: wasSitting, drowsyFactor: priorDrowsyFactor)
+                enterIdleRest()
                 return
             }
             if idleDuration >= 2.2 {
@@ -2737,7 +2753,7 @@ public final class CatStateMachine: @unchecked Sendable {
                 isRunningMode = dist >= 64.0
                 runMomentumHold = isRunningMode ? 0.22 : 0.0
                 switchClip(to: isRunningMode ? .run : .walk, blendDuration: 0.08)
-            } else if currentClip == .sleep || currentClip == .lieDown {
+            } else if currentClip == .sleep || currentClip == .lieDown || currentClip == .sploot {
                 switchClip(to: .idle, blendDuration: 0.10)
             }
         }
@@ -2938,6 +2954,27 @@ public final class CatStateMachine: @unchecked Sendable {
         pendingCornerRecallActivation = true
         pendingCornerRecallPounce = true
         switchClip(to: .run, blendDuration: 0.05)
+    }
+
+    /// Draw once per idle interval. Manual sleep requests bypass this decision.
+    private func enterIdleRest() {
+        let wasSitting = currentClip == .sit
+        let priorDrowsyFactor = wasSitting ? drowsySitFactor : 0
+        isDrowsySitting = false
+        drowsySitFactor = 0
+        if chooseSploot() {
+            enterSploot()
+        } else {
+            sleepAnchorPointer = pointerPosition
+            enterLieDown(fromSitting: wasSitting, drowsyFactor: priorDrowsyFactor)
+        }
+    }
+
+    private func enterSploot() {
+        activeOneShot = nil
+        perchState = .settled
+        sitAnchorPointer = pointerPosition
+        switchClip(to: .sploot, blendDuration: 1.05)
     }
 
     private func enterLieDown(fromSitting: Bool, drowsyFactor: Double) {
