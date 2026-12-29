@@ -1,7 +1,7 @@
 import Foundation
 import CoreGraphics
 
-/// All animation clips matching the cat-cursor-xi.vercel.app CatClips catalog (plus Drag & Jump).
+/// Animation clips available to the state machine and inspector.
 public enum CatClip: String, CaseIterable, Codable, Sendable, Identifiable {
     case idle
     case walk
@@ -10,6 +10,7 @@ public enum CatClip: String, CaseIterable, Codable, Sendable, Identifiable {
     case sit
     case loading
     case lieDown
+    case loaf
     case sleep
     case wakeUp
     case leftPaw
@@ -21,6 +22,7 @@ public enum CatClip: String, CaseIterable, Codable, Sendable, Identifiable {
     case stretch
     case meow
     case roll
+    case laoWu
 
     public var id: String { rawValue }
 
@@ -33,6 +35,7 @@ public enum CatClip: String, CaseIterable, Codable, Sendable, Identifiable {
         case .sit: return "Sit"
         case .loading: return "Loading"
         case .lieDown: return "Lie down"
+        case .loaf: return "Loaf"
         case .sleep: return "Sleep"
         case .wakeUp: return "Wake up"
         case .leftPaw: return "Left paw"
@@ -44,10 +47,11 @@ public enum CatClip: String, CaseIterable, Codable, Sendable, Identifiable {
         case .stretch: return "Stretch"
         case .meow: return "Meow"
         case .roll: return "Roll"
+        case .laoWu: return "Lao Wu"
         }
     }
 
-    /// Exact logical frame count from cat-cursor-xi.vercel.app `CatClips` (plus Jump).
+    /// Number of frames in the inspector and sprite sheet.
     public var frameCount: Int {
         switch self {
         case .idle: return 32
@@ -57,6 +61,7 @@ public enum CatClip: String, CaseIterable, Codable, Sendable, Identifiable {
         case .sit: return 32
         case .loading: return 32
         case .lieDown: return 32
+        case .loaf: return 56
         case .sleep: return 32
         case .wakeUp: return 42
         case .leftPaw: return 16
@@ -68,10 +73,11 @@ public enum CatClip: String, CaseIterable, Codable, Sendable, Identifiable {
         case .stretch: return 24
         case .meow: return 28
         case .roll: return 24
+        case .laoWu: return 58
         }
     }
 
-    /// Exact playback duration in seconds from cat-cursor-xi.vercel.app `CatClips` (plus Jump).
+    /// Playback duration in seconds.
     public var duration: Double {
         switch self {
         case .idle: return 4.0
@@ -80,7 +86,8 @@ public enum CatClip: String, CaseIterable, Codable, Sendable, Identifiable {
         case .jump: return 0.74
         case .sit: return 4.0
         case .loading: return 3.2
-        case .lieDown: return 2.1
+        case .lieDown: return 1.35
+        case .loaf: return 2.8
         case .sleep: return 3.6
         case .wakeUp: return 2.8
         case .leftPaw: return 0.42
@@ -92,6 +99,7 @@ public enum CatClip: String, CaseIterable, Codable, Sendable, Identifiable {
         case .stretch: return 2.8
         case .meow: return 1.1
         case .roll: return 0.64
+        case .laoWu: return 2.90
         }
     }
 
@@ -100,7 +108,7 @@ public enum CatClip: String, CaseIterable, Codable, Sendable, Identifiable {
         switch self {
         case .idle, .walk, .run, .sit, .loading, .sleep, .stretch, .roll, .drag:
             return true
-        case .jump, .lieDown, .wakeUp, .leftPaw, .rightPaw, .bothPaws, .spinAndFall, .purrAndTurn, .meow:
+        case .jump, .lieDown, .loaf, .laoWu, .wakeUp, .leftPaw, .rightPaw, .bothPaws, .spinAndFall, .purrAndTurn, .meow:
             return false
         }
     }
@@ -392,6 +400,7 @@ public struct CatSoundPolicy: Equatable, Sendable {
 /// Sound cues emitted by the state machine for the audio engine.
 public enum CatSoundCue: Equatable, Sendable {
     case meow(pitch: Float)
+    case laoWu
     case purr
     case pawTap(intensity: Float)
     case spinDizzy
@@ -404,7 +413,7 @@ public enum CatSoundCue: Equatable, Sendable {
             return .click
         case .rollWhoosh:
             return .scroll
-        case .meow:
+        case .meow, .laoWu:
             return .meow
         case .purr, .spinDizzy:
             return .shake
@@ -423,6 +432,7 @@ public struct CatFXState: Equatable, Sendable {
     public var impactR: Double = 0
     public var purr: Double = 0
     public var meow: Double = 0
+    public var laoWu: Double = 0
     public var loud: Double = 1
     public var boil: Double = 0
     public var phase: Double = 0
@@ -435,6 +445,7 @@ public struct CatFXState: Equatable, Sendable {
         impactR: Double = 0,
         purr: Double = 0,
         meow: Double = 0,
+        laoWu: Double = 0,
         loud: Double = 1,
         boil: Double = 0,
         phase: Double = 0
@@ -446,6 +457,7 @@ public struct CatFXState: Equatable, Sendable {
         self.impactR = impactR
         self.purr = purr
         self.meow = meow
+        self.laoWu = laoWu
         self.loud = loud
         self.boil = boil
         self.phase = phase

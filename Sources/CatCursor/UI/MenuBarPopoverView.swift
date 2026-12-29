@@ -116,7 +116,7 @@ public struct MenuBarPopoverView: View {
             (l10n.quickSpin, "sparkles", .spinAndFall),
             (l10n.quickStretch, "arrow.up.left.and.arrow.down.right", .stretch),
             (l10n.quickRoll, "arrow.trianglehead.2.clockwise.rotate.90", .roll),
-            (l10n.quickSleep, "moon.zzz.fill", .sleep)
+            (l10n.quickSleep, "moon.zzz.fill", .lieDown)
         ]
     }
 
@@ -479,9 +479,9 @@ public struct MenuBarPopoverView: View {
                     reactionChip(title: l10n.reactionShakeTricks, icon: "hand.wave", isOn: $settings.reactToShake)
                     reactionChip(title: l10n.reactionScrollRoll, icon: "computermouse", isOn: $settings.reactToScroll)
                     reactionChip(title: l10n.reactionIdleNap, icon: "moon.zzz", isOn: $settings.idleSleepEnabled)
+                    reactionChip(title: l10n.reactionAvoidTyping, icon: "keyboard", isOn: $settings.avoidTypingInput)
+                    reactionChip(title: l10n.reactionLaoWu, icon: "cat", isOn: $settings.reactToLaoWu)
                 }
-
-                reactionChip(title: l10n.reactionAvoidTyping, icon: "keyboard", isOn: $settings.avoidTypingInput)
             }
         }
         .padding(11)

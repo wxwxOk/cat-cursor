@@ -9,7 +9,7 @@ import CatCursorCore
 @MainActor
 public final class SoundEngine {
     public enum SoundID: String, CaseIterable, Sendable {
-        case meow1, meow2, meow3, meow4
+        case meow1, meow2, meow3, meow4, laoWu
         case mew1, mew2
         case pat, pats
         case rub, drop, fall
@@ -30,6 +30,13 @@ public final class SoundEngine {
         let player = AVAudioPlayerNode()
         let varispeed = AVAudioUnitVarispeed()
         var activeCategory: CatSoundCategory?
+        var activeSound: SoundID?
+
+        func stop() {
+            player.stop()
+            activeCategory = nil
+            activeSound = nil
+        }
     }
 
     private final class LoopChannel {
@@ -107,7 +114,7 @@ public final class SoundEngine {
         loadAllAssets()
     }
 
-    /// Number of successfully decoded MP3 assets (14 when all bundled sounds are present).
+    /// Number of successfully decoded MP3 assets.
     public var loadedAssetCount: Int {
         buffers.count
     }
@@ -121,6 +128,10 @@ public final class SoundEngine {
         guard isEngineStarted else { return }
 
         switch cue {
+        case .laoWu:
+            stopLaoWu()
+            playOneShot(.laoWu, category: .meow, rate: 1, vary: 0, gain: 1, group: "laoWu", gap: 0)
+
         case .meow(let pitch):
             // Matches `mV.meow(loud)`: loud -> cycle meow1..4 (gap 0.7s), soft -> mew1..2 (gap 0.35s)
             playMeow(loud: pitch > 0.90)
@@ -185,6 +196,13 @@ public final class SoundEngine {
                 playOneShot(.drop, category: releaseCategory, rate: 1.0, vary: 0.10, gain: 1.0, group: "drop", gap: 0.06)
             }
 
+            // Stop the call when a drag or another action interrupts the clip.
+            if clip == .laoWu {
+                play(.laoWu)
+            } else if prev == .laoWu {
+                stopLaoWu()
+            }
+
             if clip == .spinAndFall {
                 playFall()
             } else if prev == .spinAndFall {
@@ -240,8 +258,7 @@ public final class SoundEngine {
         }
         for voice in oneShotVoices {
             if let cat = voice.activeCategory, !soundPolicy.allows(cat) {
-                voice.player.stop()
-                voice.activeCategory = nil
+                voice.stop()
             }
         }
     }
@@ -253,8 +270,7 @@ public final class SoundEngine {
             lastSyncedClip = nil
         }
         for v in oneShotVoices {
-            v.player.stop()
-            v.activeCategory = nil
+            v.stop()
         }
         stopFallVoice()
         fadeOutAllLoops(immediate: true)
@@ -303,6 +319,12 @@ public final class SoundEngine {
         )
     }
 
+    private func stopLaoWu() {
+        for voice in oneShotVoices where voice.activeSound == .laoWu {
+            voice.stop()
+        }
+    }
+
     private func playFall() {
         guard soundPolicy.allows(.shake), masterVolume > 0.01 else { return }
         ensureStarted()
@@ -332,14 +354,15 @@ public final class SoundEngine {
         nextVoiceIndex = (nextVoiceIndex + 1) % oneShotVoices.count
         voice.player.stop()
         voice.activeCategory = .shake
+        voice.activeSound = .purr
         voice.varispeed.rate = coatRate()
         voice.player.volume = 0.9
         voice.player.scheduleBuffer(buf, at: nil, options: [], completionHandler: nil)
         voice.player.play()
 
         let work = DispatchWorkItem { [weak voice] in
-            voice?.player.stop()
-            voice?.activeCategory = nil
+            guard voice?.activeSound == .purr else { return }
+            voice?.stop()
         }
         purrPreviewStopWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.4, execute: work)
@@ -369,6 +392,7 @@ public final class SoundEngine {
         nextVoiceIndex = (nextVoiceIndex + 1) % oneShotVoices.count
         voice.player.stop()
         voice.activeCategory = category
+        voice.activeSound = id
         voice.varispeed.rate = max(0.5, min(2.0, rate * jitter))
         voice.player.volume = gain
         voice.player.scheduleBuffer(buf, at: nil, options: [], completionHandler: nil)

@@ -27,6 +27,7 @@ public final class AppSettings: ObservableObject {
         static let sleepSoundEnabled = "catcursor.sound.sleep"
         static let reactToVolume = "catcursor.reactToVolume"
         static let reactToShake = "catcursor.reactToShake"
+        static let reactToLaoWu = "catcursor.reactToLaoWu"
         static let reactToScroll = "catcursor.reactToScroll"
         static let idleSleepEnabled = "catcursor.idleSleepEnabled"
         static let avoidTypingInput = "catcursor.avoidTypingInput"
@@ -148,6 +149,13 @@ public final class AppSettings: ObservableObject {
         }
     }
 
+    @Published public var reactToLaoWu: Bool {
+        didSet {
+            defaults.set(reactToLaoWu, forKey: Keys.reactToLaoWu)
+            didChange.send()
+        }
+    }
+
     @Published public var reactToScroll: Bool {
         didSet {
             defaults.set(reactToScroll, forKey: Keys.reactToScroll)
@@ -225,6 +233,7 @@ public final class AppSettings: ObservableObject {
         self.sleepSoundEnabled = defaults.object(forKey: Keys.sleepSoundEnabled) as? Bool ?? true
         self.reactToVolume = defaults.object(forKey: Keys.reactToVolume) as? Bool ?? true
         self.reactToShake = defaults.object(forKey: Keys.reactToShake) as? Bool ?? true
+        self.reactToLaoWu = defaults.object(forKey: Keys.reactToLaoWu) as? Bool ?? true
         self.reactToScroll = defaults.object(forKey: Keys.reactToScroll) as? Bool ?? true
         self.idleSleepEnabled = defaults.object(forKey: Keys.idleSleepEnabled) as? Bool ?? true
         self.avoidTypingInput = defaults.object(forKey: Keys.avoidTypingInput) as? Bool ?? true

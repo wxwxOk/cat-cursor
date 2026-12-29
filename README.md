@@ -4,7 +4,7 @@
 
 **A native macOS desktop companion and procedural 3D cat cursor — built in pure Swift with zero third-party dependencies.**
 
-*纯 Swift 零依赖打造的 macOS 原生桌面猫咪光标伴侣：实时 3D 解析 IK 骨骼、9 部件 SDF 轮廓渲染、17 段程序化动画与原声猫叫反馈。*
+*纯 Swift 零依赖打造的 macOS 原生桌面猫咪光标伴侣：实时 3D 解析 IK 骨骼、9 部件 SDF 轮廓渲染、20 段程序化动画与原声猫叫反馈。*
 
 <p>
   <a href="README.md"><strong>English</strong></a>
@@ -19,7 +19,7 @@
   <img src="https://img.shields.io/badge/macOS-14%2B%20(Universal)-050505?style=flat-square&logo=apple&logoColor=E9B53A" alt="macOS 14+ Universal" />
   <img src="https://img.shields.io/badge/Swift-6.0-050505?style=flat-square&logo=swift&logoColor=E9B53A" alt="Swift 6" />
   <img src="https://img.shields.io/badge/Dependencies-Zero-050505?style=flat-square" alt="Zero Dependencies" />
-  <img src="https://img.shields.io/badge/Animations-17%20Procedural%20Clips-050505?style=flat-square" alt="17 Animations" />
+  <img src="https://img.shields.io/badge/Animations-20%20Procedural%20Clips-050505?style=flat-square" alt="20 Animations" />
   <img src="https://img.shields.io/badge/License-MIT-050505?style=flat-square" alt="MIT License" />
 </p>
 
@@ -42,10 +42,10 @@
 ## Highlights
 
 - **Real-Time 3D Procedural Rig & SDF Sticker Renderer**: No pre-baked video sprites. Every frame is solved from an analytic 3D skeleton with 2-bone leg IK, a 12-segment tail, and 9-part Signed Distance Field (SDF) metaball blending, extracted via Marching Squares into a crisp Retina die-cut white sticker silhouette.
-- **17 Expressive Animations**: `Idle`, `Walk`, `Run`, `Sit`, `Loading`, `Lie down`, `Sleep`, `Wake up`, `Left paw`, `Right paw`, `Both paws`, `Drag`, `Spin and fall`, `Purr and turn`, `Stretch`, `Meow`, and `Roll`.
+- **20 Expressive Animations**: `Idle`, `Walk`, `Run`, `Jump`, `Sit`, `Loading`, `Lie down`, `Loaf`, `Sleep`, `Wake up`, `Left paw`, `Right paw`, `Both paws`, `Drag`, `Spin and fall`, `Purr and turn`, `Stretch`, `Meow`, `Roll`, and `Lao Wu`.
 - **Rich Real-Time Desktop Physics**: Smooth 360° cursor pursuit with Walk/Run hysteresis and turn banking, far-click dash lunges, planted laser head-tracking + pounce, 3-stage scroll rolling inertia, system volume `MEOW!`, canonical upper-right perch settling, and idle nap progression with asymmetric desk-bump deadzones.
-- **5 Coat Palettes & Pitch-Scaled Audio**: Switch between `Black`, `Orange`, `Tuxedo`, `Snow`, and `Tabby`, each paired with coat-tuned playback pitch across 14 bundled cat MP3 recordings on `AVAudioEngine`.
-- **Native Menu Bar & Mechanism Inspector**: Lives quietly in the macOS Menu Bar (`⌘⌥P` to pause/resume anytime) and includes a full 3-tab **Mechanism & Sprites** window with an interactive yarn-ball Playground, 17-clip Sprite Sheet browser, and 360° orbitable bone inspector.
+- **5 Coat Palettes & 15 Sounds**: Choose from `Black`, `Orange`, `Tuxedo`, `Snow`, and `Tabby`. Regular meows change pitch by coat. The recorded Lao Wu call plays at its original pitch and speed.
+- **Native Menu Bar & Mechanism Inspector**: Lives quietly in the macOS Menu Bar (`⌘⌥P` to pause/resume anytime) and includes a full 3-tab **Mechanism & Sprites** window with an interactive yarn-ball Playground, 20-clip Sprite Sheet browser, and 360° orbitable bone inspector.
 
 ---
 
@@ -60,12 +60,13 @@
 | Input / System Event | Cat Behavior | Visual FX & Audio |
 | :--- | :--- | :--- |
 | **Move Cursor** | Elastic chase transitioning smoothly between `Walk` and `Run` with turn banking; circles to canonical `-45°` perch when still | Dynamic ground shadow & smooth 360° yaw |
-| **Left / Right / Middle Click** | Instant `Left paw`, `Right paw`, or `Both paws` swat (dashes to target first if clicked far away) | Radial paw-strike impact lines · `pat` / `pats` |
+| **Left / Middle Click** | Swat with the left paw or both paws. The cat dashes to distant targets first. | Impact lines and `pat` / `pats` |
+| **Double Left Click / Right Click** | The cat flattens its ears, turns sideways with raised hackles, swipes once and recoils. The full reaction lasts 2.9 seconds. In corner mode, click near the cat. Turning off **Reactions → Lao Wu** restores the right-paw swat. | One sustained call with a hand-drawn “老吴～” bubble. Mute via **Meow**. |
 | **Click & Drag** | Clutches pointer into continuous velocity-scaled `Drag` motion | State-edge `rub` & `drop` cues |
 | **Scroll Wheel / Trackpad** | Curls into a 3-stage physics-driven 3D rolling furball with angular inertia & upright uncurl bounce | Seamless `roll` audio loop |
 | **Gentle Rub / Wide Tease / Hard Shake** | Tight rub triggers `Purr and turn`; wide oscillation locks planted head-tracking then pounces on stop; vigorous shake triggers `Spin and fall` | Rising golden hearts + purr arcs / orbiting 3D dizzy stars · `purr` / `fall` |
 | **macOS System Volume Change** | Monitored in real time via `CoreAudio` (volume keys, Control Center, or mute) -> turns and `Meow`s | Hand-drawn `MEOW!` comic speech bubble · non-repeating `meow1–4` / `mew1–2` |
-| **Idle Time** | Progresses naturally through `Sit` -> drowsy half-lidded sit -> `Lie down` -> `Sleep`, ignoring tiny desk bumps (`< 8.5 pt`) and waking with a play-bow `Wake up` stretch | Floating `Zzz` · fade-in `sleep` loop & wake trill |
+| **Idle Time** | Progresses naturally through `Sit` -> drowsy half-lidded sit -> `Lie down` -> `Loaf` (tuck each front paw, blink, lower chin) -> `Sleep`, ignoring tiny desk bumps (`< 8.5 pt`) and waking with a play-bow `Wake up` stretch | Floating `Zzz` · fade-in `sleep` loop & wake trill |
 
 ---
 
@@ -99,10 +100,13 @@ Unlike conventional cursor replacements that swap flat bitmap sheets, `CatCursor
 
 ---
 
-## All 17 Procedural Animations
+## Animation Previews
 
 <div align="center">
-  <img src="docs/media/all-clips-gallery.gif" alt="Gallery of all 17 procedural cat animations playing live" width="840" />
+  <img src="docs/media/all-clips-gallery.gif" alt="Gallery of 17 procedural cat animations playing live" width="840" />
+  <br />
+  <img src="docs/media/lao-wu.gif" alt="Lao Wu arches, bristles, swipes and recoils" width="300" />
+  <img src="docs/media/loaf.gif" alt="Loaf tucks both paws before sleep" width="300" />
 </div>
 
 ---
@@ -117,8 +121,8 @@ Unlike conventional cursor replacements that swap flat bitmap sheets, `CatCursor
 
 - **Menu Bar Popover**: Toggle active/pause (`⌘⌥P`), pick coats, resize (`60%–160%`), choose `On cursor` / `Companion` and `Off` / `Dot` / `Laser`, adjust audio volume and individual reaction chips, or trigger personality actions (`Meow`, `Purr`, `Spin`, `Stretch`, `Roll`, `Sleep`) on demand.
 - **Mechanism & Sprites Inspector** (3-tab native window):
-  - **Mechanism**: Interactive 360° drag-to-orbit turntable, 8-direction compass pad, 17-clip selector, frame-by-frame scrubber, `0.25x` / `0.5x` / `1x` playback speeds, and 5-color `Show bones` skeleton overlay.
-  - **Sprite sheet**: Overview grid of all 17 clips with frame-by-frame drill-down; tap any frame to jump straight to it in Mechanism.
+  - **Mechanism**: Interactive 360° drag-to-orbit turntable, 8-direction compass pad, 20-clip selector, frame-by-frame scrubber, `0.25x` / `0.5x` / `1x` playback speeds, and 5-color `Show bones` skeleton overlay.
+  - **Sprite sheet**: Overview grid of all 20 clips with frame-by-frame drill-down; tap any frame to jump straight to it in Mechanism.
   - **Playground**: Cursor-hidden sandbox with a draggable physics yarn ball and interactive vertical volume bar to test reactions safely.
 
 ---
@@ -147,7 +151,7 @@ Requires **macOS 14.0 (Sonoma)** or later and **Swift 6.0+** / Xcode Command Lin
 git clone https://github.com/wxwxOk/cat-cursor.git
 cd cat-cursor
 
-# Run unit tests (16 tests covering all 17 clips, state machine, IK, and offscreen rendering)
+# Run unit tests (all 20 clips, state machine, IK, and offscreen rendering)
 swift test
 
 # Build release binary, generate AppIcon.icns, bundle audio assets, and ad-hoc sign build/CatCursor.app
@@ -163,7 +167,7 @@ open build/CatCursor.app
 ### Utility & Verification CLI Flags
 
 ```bash
-# Verify all 14 bundled MP3 cat sound assets decode cleanly
+# Verify all 15 bundled MP3 cat sound assets decode cleanly
 .build/release/CatCursor --verify-audio
 
 # Export a 1024x1024 die-cut vector app icon PNG
@@ -193,7 +197,7 @@ cat-cursor/
 ├── Sources/
 │   ├── CatCursorCore/                       # Pure Swift reusable animation & rendering library
 │   │   ├── App/AppSettings.swift            # Persistent UserDefaults preferences
-│   │   ├── Core/CatTypes.swift              # 17 clips, 5 coats, Vec3, FX channels, sound cues
+│   │   ├── Core/CatTypes.swift              # 20 clips, 5 coats, Vec3, FX channels, sound cues
 │   │   ├── Core/CatSkeleton.swift           # Analytic 3D skeleton, 2-bone IK & 22° projection
 │   │   ├── Core/CatAnimations.swift         # Keyframed pose evaluation & 3D roll synthesis
 │   │   ├── Core/CatStateMachine.swift       # Real-time behavioral brain & gesture analyzer
@@ -203,12 +207,12 @@ cat-cursor/
 │       ├── App/AppDelegate.swift            # 60Hz loop, status bar item & subsystem wiring
 │       ├── System/InputMonitor.swift        # Global/local mouse, scroll & ⌘⌥P hotkey monitor
 │       ├── System/VolumeMonitor.swift       # CoreAudio system output volume & mute listener
-│       ├── System/SoundEngine.swift         # AVAudioEngine 14-asset playback & loop crossfades
+│       ├── System/SoundEngine.swift         # AVAudioEngine 15-asset playback & loop crossfades
 │       ├── UI/CatOverlayWindow.swift        # Click-through multi-Space cat & pointer-dot panels
 │       ├── UI/MenuBarPopoverView.swift      # SwiftUI Menu Bar control panel
 │       ├── UI/MechanismInspectorWindow.swift# Playground, Sprite Sheet & 360° Mechanism window
 │       ├── UI/MenuBarIconRenderer.swift     # Dynamic macOS template status bar icon
-│       └── Resources/Sounds/                # 14 bundled MP3 cat recordings
+│       └── Resources/Sounds/                # 15 bundled MP3 cat recordings
 └── Tests/CatCursorTests/
     └── CatCursorCoreTests.swift             # Core kinematics, state machine & rendering tests
 ```

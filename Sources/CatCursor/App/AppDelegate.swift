@@ -32,6 +32,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             config: CatBehaviorConfig(
                 reactToVolume: settings.reactToVolume,
                 reactToShake: settings.reactToShake,
+                reactToLaoWu: settings.reactToLaoWu,
                 reactToScroll: settings.reactToScroll,
                 idleSleepEnabled: settings.idleSleepEnabled,
                 avoidTypingInput: settings.avoidTypingInput,
@@ -201,6 +202,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         stateMachine.config = CatBehaviorConfig(
             reactToVolume: settings.reactToVolume,
             reactToShake: settings.reactToShake,
+            reactToLaoWu: settings.reactToLaoWu,
             reactToScroll: settings.reactToScroll,
             idleSleepEnabled: settings.idleSleepEnabled,
             avoidTypingInput: settings.avoidTypingInput,
@@ -241,10 +243,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return true
         }
-        inputMonitor.onLeftClick = { [weak self] point in
+        inputMonitor.onLeftClick = { [weak self] point, clickCount in
             guard let self, self.settings.isEnabled else { return }
             self.focusedInputMonitor.resetSession()
-            self.stateMachine.handleLeftClick(at: point)
+            self.stateMachine.handleLeftClick(at: point, clickCount: clickCount)
         }
         inputMonitor.onLeftDrag = { [weak self] point in
             guard let self, self.settings.isEnabled else { return }
@@ -255,10 +257,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             self.stateMachine.handleLeftUp()
         }
-        inputMonitor.onRightClick = { [weak self] in
+        inputMonitor.onRightClick = { [weak self] point in
             guard let self, self.settings.isEnabled else { return }
             self.focusedInputMonitor.resetSession()
-            self.stateMachine.handleRightClick()
+            self.stateMachine.handleRightClick(at: point)
         }
         inputMonitor.onMiddleClick = { [weak self] in
             guard let self, self.settings.isEnabled else { return }
@@ -381,11 +383,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             active: settings.isEnabled
         )
         for cue in snapshot.soundCues {
-            // Loops & state-edge audio (`purr`, `roll`, `fall`, `sleep`, `rub`, `drop`) are driven by `syncState`.
+            // syncState handles loops and sounds tied to a clip entering or leaving.
             switch cue {
             case .meow, .pawTap, .wakeStretch:
                 soundEngine.play(cue)
-            case .purr, .spinDizzy, .rollWhoosh:
+            case .purr, .spinDizzy, .rollWhoosh, .laoWu:
                 break
             }
         }

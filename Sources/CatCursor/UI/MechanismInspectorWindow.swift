@@ -265,10 +265,10 @@ private struct MechanismInspectorRootView: View {
                     }
             )
 
-            // 18 Clip Selector Pills
+            // Clip selector
             VStack(spacing: 9) {
-                clipRow([.idle, .walk, .run, .jump, .sit, .loading])
-                clipRow([.lieDown, .sleep, .wakeUp, .leftPaw, .rightPaw, .bothPaws])
+                clipRow([.idle, .walk, .run, .jump, .sit, .loading, .laoWu])
+                clipRow([.lieDown, .loaf, .sleep, .wakeUp, .leftPaw, .rightPaw, .bothPaws])
                 clipRow([.drag, .spinAndFall, .purrAndTurn, .stretch, .meow, .roll])
             }
             .padding(.horizontal, 20)
@@ -362,6 +362,7 @@ private struct MechanismInspectorRootView: View {
                     frameFloat = 0
                     isPlaying = true
                     if clip == .meow { onPlayCue(.meow(pitch: 1.0)) }
+                    if clip == .laoWu { onPlayCue(.laoWu) }
                     if clip == .purrAndTurn { onPlayCue(.purr) }
                     if clip == .spinAndFall { onPlayCue(.spinDizzy) }
                 } label: {

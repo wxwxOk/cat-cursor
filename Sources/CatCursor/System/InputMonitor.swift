@@ -4,10 +4,10 @@ import ApplicationServices
 /// Global and local macOS mouse, scroll, and shortcut monitor built purely on public AppKit APIs.
 @MainActor
 public final class InputMonitor {
-    public var onLeftClick: ((CGPoint) -> Void)?
+    public var onLeftClick: ((CGPoint, Int) -> Void)?
     public var onLeftDrag: ((CGPoint) -> Void)?
     public var onLeftUp: (() -> Void)?
-    public var onRightClick: (() -> Void)?
+    public var onRightClick: ((CGPoint) -> Void)?
     public var onMiddleClick: (() -> Void)?
     public var onScroll: ((Double, Double, Bool, Bool) -> Void)?
     public var onTogglePauseHotkey: (() -> Void)?
@@ -104,13 +104,13 @@ public final class InputMonitor {
     private func dispatchMouseEvent(_ event: NSEvent) {
         switch event.type {
         case .leftMouseDown:
-            onLeftClick?(NSEvent.mouseLocation)
+            onLeftClick?(NSEvent.mouseLocation, event.clickCount)
         case .leftMouseDragged:
             onLeftDrag?(NSEvent.mouseLocation)
         case .leftMouseUp:
             onLeftUp?()
         case .rightMouseDown:
-            onRightClick?()
+            onRightClick?(NSEvent.mouseLocation)
         case .otherMouseDown:
             onMiddleClick?()
         case .scrollWheel:

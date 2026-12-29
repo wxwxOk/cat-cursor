@@ -82,6 +82,7 @@ public struct AppStrings: Sendable {
     public var reactionShakeTricks: String { pick("晃动卖萌", "Shake tricks") }
     public var reactionScrollRoll: String { pick("滚轮翻滚", "Scroll roll") }
     public var reactionIdleNap: String { pick("闲置打盹", "Idle nap") }
+    public var reactionLaoWu: String { pick("老吴状态", "Lao Wu") }
     public var reactionAvoidTyping: String { pick("打字避让", "Avoid typing") }
 
     // MARK: - Quick Triggers & Footer
@@ -140,6 +141,7 @@ extension CatClip {
         case .sit: return "坐下"
         case .loading: return "加载"
         case .lieDown: return "趴下"
+        case .loaf: return "揣手手"
         case .sleep: return "睡觉"
         case .wakeUp: return "醒来"
         case .leftPaw: return "左爪"
@@ -151,6 +153,7 @@ extension CatClip {
         case .stretch: return "伸懒腰"
         case .meow: return "喵叫"
         case .roll: return "翻滚"
+        case .laoWu: return "老吴状态"
         }
     }
 }

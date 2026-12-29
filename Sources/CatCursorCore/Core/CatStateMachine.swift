@@ -5,6 +5,7 @@ import CoreGraphics
 public struct CatBehaviorConfig: Equatable, Sendable {
     public var reactToVolume: Bool
     public var reactToShake: Bool
+    public var reactToLaoWu: Bool
     public var reactToScroll: Bool
     public var idleSleepEnabled: Bool
     public var avoidTypingInput: Bool
@@ -13,6 +14,7 @@ public struct CatBehaviorConfig: Equatable, Sendable {
     public init(
         reactToVolume: Bool = true,
         reactToShake: Bool = true,
+        reactToLaoWu: Bool = true,
         reactToScroll: Bool = true,
         idleSleepEnabled: Bool = true,
         avoidTypingInput: Bool = true,
@@ -20,6 +22,7 @@ public struct CatBehaviorConfig: Equatable, Sendable {
     ) {
         self.reactToVolume = reactToVolume
         self.reactToShake = reactToShake
+        self.reactToLaoWu = reactToLaoWu
         self.reactToScroll = reactToScroll
         self.idleSleepEnabled = idleSleepEnabled
         self.avoidTypingInput = avoidTypingInput
@@ -67,7 +70,7 @@ public struct CatFrameSnapshot: Sendable {
 }
 
 /// Real-time behavioral brain translating desktop cursor events, drags, teasing/shakes,
-/// scroll physics, system volume, and idle durations into smooth 17-clip animations and sound cues.
+/// scroll physics, system volume, and idle durations into smooth animations and sound cues.
 public final class CatStateMachine: @unchecked Sendable {
     private struct MotionSample {
         let time: Double
@@ -299,6 +302,9 @@ public final class CatStateMachine: @unchecked Sendable {
     private var standUpAnticTimer: Double = 0.0
     private var drowsySitFactor: Double = 0.0
     private var lieDownEyeCap: Double? = nil
+    private var settlingToSleep: Bool {
+        currentClip == .lieDown || currentClip == .loaf
+    }
 
     // Pending click-on-arrival lunge when clicking while cat is far behind cursor
     private var pendingClick: PendingClick?
@@ -437,18 +443,24 @@ public final class CatStateMachine: @unchecked Sendable {
         )
     }
 
-    public func handleLeftClick(at point: CGPoint? = nil) {
+    public func handleLeftClick(at point: CGPoint? = nil, clickCount: Int = 1) {
         if let point { pointerPosition = point }
         clearTypingAvoidance()
+        if !isCornerRestMode {
+            isLeftMouseDown = true
+            leftDownPointer = pointerPosition
+            isDragging = false
+        }
+        if config.reactToLaoWu && clickCount == 2 {
+            reactToLaoWu()
+            return
+        }
         if isCornerRestMode {
             if isPointerNearCornerCat(pointerPosition) {
                 triggerCornerInPlaceTap(clip: .leftPaw, intensity: 0.72)
             }
             return
         }
-        isLeftMouseDown = true
-        leftDownPointer = pointerPosition
-        isDragging = false
         triggerClickAction(clip: .leftPaw, intensity: 0.72)
     }
 
@@ -491,8 +503,19 @@ public final class CatStateMachine: @unchecked Sendable {
         }
     }
 
-    public func handleRightClick() {
+    private func reactToLaoWu() {
+        guard !isDragging, activeOneShot != .laoWu,
+              !isCornerRestMode || isPointerNearCornerCat(pointerPosition) else { return }
+        triggerManualClip(.laoWu)
+    }
+
+    public func handleRightClick(at point: CGPoint? = nil) {
+        if let point { pointerPosition = point }
         clearTypingAvoidance()
+        if config.reactToLaoWu {
+            reactToLaoWu()
+            return
+        }
         if isCornerRestMode {
             if isPointerNearCornerCat(pointerPosition) {
                 triggerCornerInPlaceTap(clip: .rightPaw, intensity: 0.88)
@@ -553,6 +576,12 @@ public final class CatStateMachine: @unchecked Sendable {
         typingAvoidanceWatchingYaw = TypingAvoidanceGeometry.watchingYaw(from: safeAnchor, toward: zone.focusPoint)
         isAvoidingTypingInput = true
 
+        if settlingToSleep {
+            // The typing clock just restarted. Keep elapsed time at the perch
+            // so a cat already beside the input goes directly back to sitting.
+            activeOneShot = nil
+            switchClip(to: .sit, blendDuration: 0.22)
+        }
         if enteringAvoidance || anchorChanged {
             cancelCornerActivity()
             isFascinatedTracking = false
@@ -572,7 +601,7 @@ public final class CatStateMachine: @unchecked Sendable {
                 cornerPhaseElapsed = 0.0
                 isDrowsySitting = false
                 drowsySitFactor = 0.0
-                if currentClip == .sleep || currentClip == .lieDown || activeOneShot != nil {
+                if currentClip == .sleep || activeOneShot != nil {
                     activeOneShot = nil
                 }
                 isRunningMode = dist >= 135.0
@@ -585,7 +614,7 @@ public final class CatStateMachine: @unchecked Sendable {
                 idleDuration = 0.0
                 isDrowsySitting = false
                 drowsySitFactor = 0.0
-                if currentClip == .sleep || currentClip == .lieDown || activeOneShot == .wakeUp {
+                if currentClip == .sleep || settlingToSleep || activeOneShot == .wakeUp {
                     activeOneShot = nil
                     switchClip(to: .idle, blendDuration: 0.08)
                 }
@@ -607,7 +636,7 @@ public final class CatStateMachine: @unchecked Sendable {
         cornerPhaseElapsed = 0.0
         isDrowsySitting = false
         drowsySitFactor = 0.0
-        if currentClip == .sleep || currentClip == .lieDown || activeOneShot == .wakeUp {
+        if currentClip == .sleep || settlingToSleep || activeOneShot == .wakeUp {
             activeOneShot = nil
             switchClip(to: .idle, blendDuration: 0.08)
         }
@@ -729,6 +758,14 @@ public final class CatStateMachine: @unchecked Sendable {
         pendingClick = nil
         stopRollImmediately()
         switch clip {
+        case .laoWu:
+            // A rapid second press can arrive before the previous tap has been rendered.
+            pendingCues.removeAll {
+                if case .pawTap = $0 { return true }
+                return false
+            }
+            targetYaw = yaw < 0 ? Self.canonicalRestYaw : -Self.canonicalRestYaw
+            triggerOneShot(.laoWu, interruptible: true, blendDuration: 0.08)
         case .meow:
             triggerOneShot(.meow, interruptible: true)
             pendingCues.append(.meow(pitch: 1.05))
@@ -765,6 +802,9 @@ public final class CatStateMachine: @unchecked Sendable {
             activeOneShot = nil
             switchClip(to: .roll)
             pendingCues.append(.rollWhoosh)
+        case .loaf:
+            sitAnchorPointer = pointerPosition
+            triggerOneShot(.loaf, interruptible: true, blendDuration: 0.26)
         case .lieDown:
             enterLieDown(fromSitting: wasSitting, drowsyFactor: priorDrowsyFactor)
         case .sleep:
@@ -834,11 +874,11 @@ public final class CatStateMachine: @unchecked Sendable {
         previousPointerPosition = pointerPosition
 
         // Asymmetric deadzones: sleeping ignores tiny <=8.5pt desk bumps; sitting ignores <=3pt micro-noise!
-        let isRestingAsleep = (currentClip == .sleep || currentClip == .lieDown) && activeOneShot == nil && !isDragging && rollStage == .inactive
+        let isRestingAsleep = currentClip == .sleep && activeOneShot == nil && !isDragging && rollStage == .inactive
         let sleepDrift = hypot(Double(pointerPosition.x - sleepAnchorPointer.x), Double(pointerPosition.y - sleepAnchorPointer.y))
         let suppressedBySleepDeadzone = !isCornerRestMode && !isAvoidingTypingInput && isRestingAsleep && sleepDrift < 8.5
 
-        let isRestingSitting = (currentClip == .sit) && activeOneShot == nil && !isDragging && rollStage == .inactive
+        let isRestingSitting = ((currentClip == .sit && activeOneShot == nil) || settlingToSleep) && !isDragging && rollStage == .inactive
         let sitDrift = hypot(Double(pointerPosition.x - sitAnchorPointer.x), Double(pointerPosition.y - sitAnchorPointer.y))
         let suppressedBySitDeadzone = !isCornerRestMode && !isAvoidingTypingInput && isRestingSitting && sitDrift < 3.0
 
@@ -904,6 +944,7 @@ public final class CatStateMachine: @unchecked Sendable {
 
             // 4. Handle Sit micro-move perk-up (`d2_sit4px`, `d2_sit_start`): even a 4pt twitch springs cat onto all fours!
             if isRestingSitting && !suppressedBySitDeadzone && sitDrift >= 3.0 {
+                activeOneShot = nil
                 idleDuration = 0
                 isDrowsySitting = false
                 perchState = .none
@@ -1037,7 +1078,7 @@ public final class CatStateMachine: @unchecked Sendable {
                     perchState = .none
                     idleDuration = 0
                     isDrowsySitting = false
-                    if currentClip == .sleep || currentClip == .lieDown {
+                    if currentClip == .sleep || settlingToSleep {
                         activeOneShot = nil
                     }
                     targetYaw = atan2(avoidDx, -avoidDy)
@@ -1164,7 +1205,7 @@ public final class CatStateMachine: @unchecked Sendable {
                     idleDuration = 0
                     cornerPhaseElapsed = 0
                     isDrowsySitting = false
-                    if currentClip == .sleep || currentClip == .lieDown {
+                    if currentClip == .sleep || settlingToSleep {
                         activeOneShot = nil
                     }
                     targetYaw = atan2(cornerDx, -cornerDy)
@@ -1299,7 +1340,7 @@ public final class CatStateMachine: @unchecked Sendable {
             fascinatedHeadRoll *= exp(-14.0 * dt)
 
             // Update facing yaw from travel direction when moving
-            if !suppressedBySleepDeadzone && !suppressedBySitDeadzone && activeOneShot != .wakeUp {
+            if !suppressedBySleepDeadzone && !suppressedBySitDeadzone && activeOneShot != .wakeUp && activeOneShot != .laoWu {
                 if effectiveStepDist > 1.2 {
                     targetYaw = atan2(rawDx, -rawDy)
                 } else if perchState == .settled {
@@ -1522,6 +1563,9 @@ public final class CatStateMachine: @unchecked Sendable {
             if clipTime >= oneShot.duration {
                 activeOneShot = nil
                 if oneShot == .lieDown {
+                    triggerOneShot(.loaf, interruptible: true, blendDuration: 0.06)
+                } else if oneShot == .loaf {
+                    perchState = .settled
                     sleepAnchorPointer = pointerPosition
                     cornerPhaseElapsed = 0.0
                     switchClip(to: .sleep)
@@ -1849,7 +1893,6 @@ public final class CatStateMachine: @unchecked Sendable {
                 let priorDrowsyFactor = wasSitting ? drowsySitFactor : 0.0
                 isDrowsySitting = false
                 drowsySitFactor = 0.0
-                sleepAnchorPointer = pointerPosition
                 enterLieDown(fromSitting: wasSitting, drowsyFactor: priorDrowsyFactor)
                 return
             }
@@ -1885,7 +1928,6 @@ public final class CatStateMachine: @unchecked Sendable {
                 let priorDrowsyFactor = wasSitting ? drowsySitFactor : 0.0
                 isDrowsySitting = false
                 drowsySitFactor = 0.0
-                sleepAnchorPointer = pointerPosition
                 enterLieDown(fromSitting: wasSitting, drowsyFactor: priorDrowsyFactor)
                 return
             }
@@ -1993,7 +2035,6 @@ public final class CatStateMachine: @unchecked Sendable {
                 isDrowsySitting = false
                 drowsySitFactor = 0.0
                 cornerPhaseElapsed = 0.0
-                sleepAnchorPointer = pointerPosition
                 enterLieDown(fromSitting: wasSitting, drowsyFactor: priorDrowsyFactor)
                 return
             }
@@ -2697,7 +2738,7 @@ public final class CatStateMachine: @unchecked Sendable {
                 perchState = .none
                 idleDuration = 0.0
                 isDrowsySitting = false
-                if currentClip == .sleep || currentClip == .lieDown || currentClip == .drag || currentClip == .roll || activeOneShot == .wakeUp {
+                if currentClip == .sleep || settlingToSleep || currentClip == .drag || currentClip == .roll || activeOneShot == .wakeUp {
                     activeOneShot = nil
                     isRunningMode = dist >= 90.0
                     runMomentumHold = isRunningMode ? 0.20 : 0.0
@@ -2714,7 +2755,7 @@ public final class CatStateMachine: @unchecked Sendable {
             isDrowsySitting = false
             perchState = .none
 
-            if currentClip == .sleep || currentClip == .lieDown || activeOneShot == .wakeUp {
+            if currentClip == .sleep || settlingToSleep || activeOneShot == .wakeUp {
                 activeOneShot = nil
             }
             if preservingRecallPounce {
@@ -2737,7 +2778,7 @@ public final class CatStateMachine: @unchecked Sendable {
                 isRunningMode = dist >= 64.0
                 runMomentumHold = isRunningMode ? 0.22 : 0.0
                 switchClip(to: isRunningMode ? .run : .walk, blendDuration: 0.08)
-            } else if currentClip == .sleep || currentClip == .lieDown {
+            } else if currentClip == .sleep || settlingToSleep {
                 switchClip(to: .idle, blendDuration: 0.10)
             }
         }
@@ -2867,7 +2908,7 @@ public final class CatStateMachine: @unchecked Sendable {
         guard let stats = computeMotionWindowStats() else { return }
 
         // 1. Fast wide-range shake -> wake & enter reused left-right head-tracking before activating follow
-        let canInterruptForRecall = (activeOneShot == nil || activeOneShot == .lieDown || activeOneShot == .wakeUp)
+        let canInterruptForRecall = (activeOneShot == nil || settlingToSleep || activeOneShot == .wakeUp)
         if canInterruptForRecall &&
             stats.reversals >= 3 &&
             stats.oscSpan >= 180.0 &&
@@ -2941,6 +2982,7 @@ public final class CatStateMachine: @unchecked Sendable {
     }
 
     private func enterLieDown(fromSitting: Bool, drowsyFactor: Double) {
+        sitAnchorPointer = pointerPosition
         let startProgress = fromSitting ? CatAnimations.lieDownSeatedProgress : 0.0
         let eyeCap: Double? = (fromSitting && drowsyFactor > 0.01) ? (1.0 - 0.58 * drowsyFactor) : nil
         triggerOneShot(

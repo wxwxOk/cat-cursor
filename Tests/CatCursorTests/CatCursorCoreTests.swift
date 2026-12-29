@@ -5,8 +5,8 @@ import CoreGraphics
 
 final class CatCursorCoreTests: XCTestCase {
 
-    func testAll18ClipsEvaluateCleanlyAcrossFullPhase() {
-        XCTAssertEqual(CatClip.allCases.count, 18)
+    func testAllClipsEvaluateCleanlyAcrossFullPhase() {
+        XCTAssertEqual(CatClip.allCases.count, 20)
         for clip in CatClip.allCases {
             for frame in 0..<clip.frameCount {
                 let t = Double(frame) / Double(max(1, clip.frameCount - 1))
@@ -111,11 +111,180 @@ final class CatCursorCoreTests: XCTestCase {
         XCTAssertEqual(left.clip, .leftPaw)
         XCTAssertTrue(left.soundCues.contains(where: { if case .pawTap = $0 { return true }; return false }))
 
+        sm.handleLeftUp()
         sm.handleRightClick()
-        XCTAssertEqual(sm.tick(dt: 1.0 / 60.0).clip, .rightPaw)
+        XCTAssertEqual(sm.tick(dt: 1.0 / 60.0).clip, .laoWu)
 
         sm.handleMiddleClick()
         XCTAssertEqual(sm.tick(dt: 1.0 / 60.0).clip, .bothPaws)
+    }
+
+    func testLaoWuDoubleClickCancelsDashAndEndsWithoutReplayingTap() {
+        let point = CGPoint(x: 850, y: 500)
+        let sm = CatStateMachine(initialPosition: .zero)
+        let dt = 1.0 / 60.0
+        sm.handleLeftClick(at: point)
+        sm.handleLeftUp()
+        XCTAssertEqual(sm.tick(dt: dt).clip, .run)
+        sm.handleLeftClick(at: point, clickCount: 2)
+        sm.handleLeftUp()
+        for frame in 0..<180 {
+            let snapshot = sm.tick(dt: dt)
+            if frame < 171 {
+                XCTAssertEqual(snapshot.clip, .laoWu)
+            } else if frame >= 175 {
+                XCTAssertNotEqual(snapshot.clip, .laoWu)
+            }
+            XCTAssertFalse(snapshot.soundCues.contains { if case .pawTap = $0 { return true }; return false })
+        }
+        sm.handleRightClick(at: point)
+        XCTAssertEqual(sm.tick(dt: dt).clip, .laoWu)
+    }
+
+    func testLaoWuDoesNotRestartOnRepeatOrBlockDragging() {
+        let sm = CatStateMachine()
+        sm.handleLeftClick()
+        sm.handleLeftUp()
+        sm.handleLeftClick(clickCount: 2)
+        let first = sm.tick(dt: 0.04)
+        XCTAssertEqual(first.clip, .laoWu)
+        XCTAssertTrue(first.soundCues.isEmpty)
+        sm.handleRightClick()
+        XCTAssertGreaterThan(sm.tick(dt: 0.04).progress, first.progress)
+        sm.handleLeftDrag(to: CGPoint(x: 120, y: 0))
+        XCTAssertEqual(sm.tick(dt: 0.04).clip, .drag)
+        sm.handleRightClick()
+        XCTAssertTrue(sm.isDragging)
+        sm.handleLeftUp()
+        XCTAssertNotEqual(sm.tick(dt: 0.04).clip, .drag)
+    }
+
+    func testLaoWuTogglePreservesOriginalPawsWhenOff() {
+        let sm = CatStateMachine()
+        sm.config.reactToLaoWu = false
+        sm.handleLeftClick(clickCount: 2)
+        XCTAssertEqual(sm.tick(dt: 0.02).clip, .leftPaw)
+        sm.handleLeftUp()
+        sm.handleRightClick()
+        XCTAssertEqual(sm.tick(dt: 0.02).clip, .rightPaw)
+    }
+
+    private func warningPose(_ seconds: Double, yaw: Double = -.pi / 4) -> CatPose {
+        CatAnimations.evaluate(clip: .laoWu, progress: seconds / CatClip.laoWu.duration, yaw: yaw)
+    }
+
+    func testLaoWuKeepsGuardThroughOneSustainedCall() {
+        XCTAssertFalse(CatClip.laoWu.loops)
+        let idle = CatAnimations.evaluate(clip: .idle, progress: 0)
+        let restRig = CatRigSolver.solve(idle)
+        for t in [0.5, 1.61, 2.0] {
+            let pose = warningPose(t)
+            let rig = CatRigSolver.solve(pose)
+            XCTAssertEqual(pose.bristle, 1, accuracy: 0.001)
+            XCTAssertGreaterThan(rig.spine.y, restRig.spine.y + 6)
+            XCTAssertLessThan(rig.head.y, restRig.head.y - 12)
+            XCTAssertGreaterThan(pose.earL.splay, 1)
+            XCTAssertGreaterThan(pose.earR.splay, 1)
+            XCTAssertGreaterThan(pose.fx.laoWu, 0.9)
+            XCTAssertGreaterThan(pose.mouth.open, 0.35)
+            if t != 1.61 {
+                XCTAssertEqual(pose.legFL.y, 0)
+                XCTAssertLessThan(rig.tail.last!.y, rig.pelvis.y)
+            }
+        }
+        XCTAssertEqual(warningPose(0), idle)
+        XCTAssertEqual(warningPose(2.9), idle)
+    }
+
+    func testLaoWuJawAndBubbleFollowRecordedOnsetAndFade() {
+        for t in [0.0, 0.16, 2.27, 2.5, 2.9] {
+            let pose = warningPose(t)
+            XCTAssertEqual(pose.mouth.open, 0, accuracy: 0.001)
+            XCTAssertEqual(pose.fx.laoWu, 0, accuracy: 0.001)
+        }
+        for frame in 20...118 {
+            let pose = warningPose(Double(frame) / 60)
+            XCTAssertEqual(pose.fx.laoWu, 1, accuracy: 0.001)
+            XCTAssertGreaterThan(pose.mouth.open, 0.4)
+        }
+        XCTAssertGreaterThan(warningPose(0.38).mouth.open, warningPose(1.1).mouth.open)
+        XCTAssertGreaterThan(warningPose(1.1).mouth.open, warningPose(1.96).mouth.open)
+        XCTAssertEqual(warningPose(2.12).fx.laoWu, 0.5, accuracy: 0.001)
+    }
+
+    func testLaoWuLoadsBeforeOneFastStrikeThenRecoils() {
+        let ready = warningPose(0.8)
+        let loaded = warningPose(1.39)
+        let reach = warningPose(1.59)
+        let recoil = warningPose(1.805)
+        XCTAssertLessThan(loaded.eyes.open, ready.eyes.open)
+        XCTAssertLessThan(reach.eyes.open, loaded.eyes.open)
+        XCTAssertGreaterThan(recoil.eyes.open, reach.eyes.open)
+        XCTAssertLessThan(loaded.pelvis.y, ready.pelvis.y)
+        XCTAssertLessThan(loaded.chest.z, ready.chest.z)
+        XCTAssertGreaterThan(reach.chest.z, ready.chest.z)
+        XCTAssertLessThan(recoil.chest.z, ready.chest.z)
+        let planted = CatRigSolver.solve(ready)
+        var airborneFrames = 0
+        for i in 22...145 {
+            let pose = warningPose(Double(i) / 60)
+            let rig = CatRigSolver.solve(pose)
+            for (leg, base) in [(rig.legFR, planted.legFR), (rig.legBR, planted.legBR), (rig.legBL, planted.legBL)] {
+                XCTAssertLessThan((leg.paw - base.paw).length, 0.001)
+            }
+            XCTAssertEqual(pose.head.yaw + pose.root.yaw, 36 * CatPose.deg, accuracy: 0.001)
+            if pose.legFL.y > 0.1 { airborneFrames += 1 }
+        }
+        XCTAssertGreaterThan(airborneFrames, 5)
+        XCTAssertLessThan(airborneFrames, 28)
+        XCTAssertGreaterThan(CatRigSolver.solve(reach).legFL.foot.z, planted.legFL.foot.z + 17)
+        XCTAssertEqual(warningPose(1.59, yaw: .pi / 4), reach.mirroredX())
+    }
+
+    func testBristledTailKeepsGroundClearanceAndSettlesWithPose() {
+        let alert = warningPose(0.72)
+        let idle = warningPose(0)
+        let halfway = CatPose.lerp(alert, idle, t: 0.5)
+        XCTAssertEqual(halfway.bristle, 0.5)
+        XCTAssertGreaterThan(SolvedCatRig.tailRadius(8, bristle: alert.bristle), SolvedCatRig.tailRadius(8) * 2)
+        for i in 0...174 {
+            let p = warningPose(Double(i) / 60)
+            let rig = CatRigSolver.solve(p)
+            for (j, section) in rig.tail.enumerated() {
+                let r = SolvedCatRig.tailRadius(Double(j), bristle: p.bristle)
+                XCTAssertGreaterThanOrEqual(section.y + 0.001, r)
+            }
+        }
+    }
+
+    func testLaoWuDoesNotInterruptAnAirborneCornerCat() {
+        let corner = CGPoint(x: 1370, y: 130)
+        let sm = CatStateMachine(initialPosition: corner, followMode: .cornerRest, cornerAnchor: corner)
+        sm.triggerManualClip(.jump)
+        let dt = 1.0 / 60.0
+        for _ in 0..<20 { _ = sm.tick(dt: dt) }
+        XCTAssertEqual(sm.currentClip, .jump)
+        sm.handleRightClick(at: sm.position)
+        XCTAssertEqual(sm.tick(dt: dt).clip, .jump)
+        sm.handleLeftClick(at: sm.position, clickCount: 2)
+        XCTAssertEqual(sm.tick(dt: dt).clip, .jump)
+    }
+
+    func testCornerLaoWuOnlyReactsNearCatAndStaysPut() {
+        let corner = CGPoint(x: 1370, y: 130)
+        let sm = CatStateMachine(initialPosition: corner, followMode: .cornerRest, cornerAnchor: corner)
+        sm.handleRightClick(at: .zero)
+        XCTAssertNotEqual(sm.tick(dt: 0.02).clip, .laoWu)
+        sm.handleLeftClick(at: .zero, clickCount: 2)
+        XCTAssertNotEqual(sm.tick(dt: 0.02).clip, .laoWu)
+        sm.handleRightClick(at: corner)
+        for _ in 0..<120 {
+            let frame = sm.tick(dt: 0.02)
+            XCTAssertEqual(frame.clip, .laoWu)
+            XCTAssertEqual(frame.position.x, corner.x, accuracy: 2)
+            XCTAssertEqual(frame.position.y, corner.y, accuracy: 2)
+            XCTAssertFalse(frame.didActivateFollowFromCorner)
+        }
     }
 
     func testVolumeChangeTriggersMeowWithPitchScaling() {
@@ -241,8 +410,8 @@ final class CatCursorCoreTests: XCTestCase {
         var seen: Set<CatClip> = []
         var sawDrowsySit = false
 
-        // Simulate 7 seconds of stillness at canonical perch (lieDown is 2.1s)
-        for _ in 0..<(7 * 30) {
+        // Include the entire paw-tucking phase at the canonical perch.
+        for _ in 0..<(8 * 30) {
             let snap = sm.tick(dt: 1.0 / 30.0)
             seen.insert(snap.clip)
             if snap.clip == .sit && snap.pose.expression == .sleepy {
@@ -252,6 +421,7 @@ final class CatCursorCoreTests: XCTestCase {
         XCTAssertTrue(seen.contains(.sit))
         XCTAssertTrue(sawDrowsySit, "Should enter flat-lidded drowsy sit right before lying down")
         XCTAssertTrue(seen.contains(.lieDown))
+        XCTAssertTrue(seen.contains(.loaf))
         XCTAssertTrue(seen.contains(.sleep))
         XCTAssertEqual(sm.currentClip, .sleep)
 
@@ -280,7 +450,7 @@ final class CatCursorCoreTests: XCTestCase {
         XCTAssertTrue(chaseSnap.clip == .walk || chaseSnap.clip == .run)
     }
 
-    func testSitToLieDownToSleepNeverStandsUpOrTwitches() {
+    func testSitToLieDownToLoafToSleepNeverStandsUpOrTwitches() {
         let sm = CatStateMachine(initialPosition: CGPoint(x: 200, y: 200), pixelsPerUnit: 46.0)
         let dt = 1.0 / 60.0
 
@@ -288,6 +458,7 @@ final class CatCursorCoreTests: XCTestCase {
         var prevClip: CatClip?
         var enteredSettledSit = false
         var sawLieDown = false
+        var sawLoaf = false
         var firstLieDownProgress: Double?
         var sawSleep = false
 
@@ -300,8 +471,7 @@ final class CatCursorCoreTests: XCTestCase {
         var prevLieDownEyeOpen: Double?
         var maxLieDownEyeOpen = 0.0
 
-        // Simulate 6.5 seconds of complete stillness at canonical perch at 60Hz
-        for _ in 0..<(6 * 60 + 30) {
+        for _ in 0..<(8 * 60 + 30) {
             let snap = sm.tick(dt: dt)
             let p = snap.pose
 
@@ -325,7 +495,13 @@ final class CatCursorCoreTests: XCTestCase {
                     }
                     prevLieDownEyeOpen = p.eyes.open
                 }
+                if snap.clip == .loaf {
+                    XCTAssertTrue(sawLieDown)
+                    XCTAssertEqual(p.fx.zzz, 0)
+                    sawLoaf = true
+                }
                 if snap.clip == .sleep {
+                    XCTAssertTrue(sawLoaf)
                     sawSleep = true
                 }
 
@@ -348,7 +524,8 @@ final class CatCursorCoreTests: XCTestCase {
         }
 
         XCTAssertTrue(sawLieDown, "Stationary sitting cat should transition through lieDown")
-        XCTAssertTrue(sawSleep, "Stationary sitting cat should finish lieDown and enter sleep")
+        XCTAssertTrue(sawLoaf)
+        XCTAssertTrue(sawSleep, "Stationary sitting cat should finish loaf and enter sleep")
         XCTAssertEqual(
             firstLieDownProgress ?? -1.0,
             CatAnimations.lieDownSeatedProgress,
@@ -363,6 +540,83 @@ final class CatCursorCoreTests: XCTestCase {
         XCTAssertLessThan(maxPelvisStep, 1.5, "Pelvis trajectory must stay smooth without abrupt twitch (maxPelvisStep=\(maxPelvisStep))")
         XCTAssertLessThan(maxChestStep, 2.2, "Chest trajectory must stay smooth without abrupt twitch (maxChestStep=\(maxChestStep))")
         XCTAssertLessThan(maxHeadPitchStep, 1.5 * CatPose.deg, "Drowsy head pitch must ramp smoothly without 1-frame snap")
+    }
+
+    func testLoafTucksOnePawAtATimeBeforeRestingChinAndSleeping() {
+        func loaf(_ seconds: Double) -> CatPose {
+            CatAnimations.evaluate(clip: .loaf, progress: seconds / CatClip.loaf.duration)
+        }
+        let down = CatAnimations.evaluate(clip: .lieDown, progress: 1)
+        let start = loaf(0)
+        XCTAssertEqual(start.head.y, down.head.y, accuracy: 0.01)
+        XCTAssertEqual(start.legFL.z, down.legFL.z, accuracy: 0.01)
+        let first = loaf(0.35)
+        XCTAssertGreaterThan(first.legFR.curl, 0.9)
+        XCTAssertGreaterThan(first.legFR.y, 0)
+        XCTAssertEqual(first.legFL.curl, 0)
+        XCTAssertEqual(first.legFL.z, start.legFL.z)
+        XCTAssertGreaterThan(first.chest.x, 0)
+        let second = loaf(0.58)
+        XCTAssertLessThan(second.chest.x, 0)
+        XCTAssertGreaterThan(second.legFL.y, 0)
+        let hold = loaf(1.46)
+        for leg in [hold.legFL, hold.legFR] {
+            XCTAssertEqual(leg.curl, 1)
+            XCTAssertLessThan(leg.z, hold.chest.z)
+            XCTAssertLessThan(abs(leg.x), 5)
+        }
+        XCTAssertGreaterThan(hold.chest.y, loaf(1.05).chest.y)
+        XCTAssertGreaterThan(hold.head.y, 32)
+        XCTAssertGreaterThan(hold.eyes.open, 0.2)
+        XCTAssertLessThan(hold.eyes.open, 0.5)
+        XCTAssertEqual(loaf(2.2).eyes.open, 0)
+        let end = loaf(CatClip.loaf.duration)
+        let sleep = CatAnimations.evaluate(clip: .sleep, progress: 0)
+        XCTAssertEqual(end.head.y, sleep.head.y, accuracy: 0.001)
+        XCTAssertEqual(end.tail.curlSide, sleep.tail.curlSide, accuracy: 0.001)
+        XCTAssertEqual(end.fx.zzz, 0)
+        XCTAssertGreaterThan(sleep.fx.zzz, 0)
+    }
+
+    func testLoafCanBeInterruptedBeforeSleep() {
+        let dt = 1.0 / 60.0
+        func restingCat() -> CatStateMachine {
+            let sm = CatStateMachine(initialPosition: .zero)
+            for _ in 0..<(5 * 60) { _ = sm.tick(dt: dt) }
+            XCTAssertEqual(sm.currentClip, .loaf)
+            return sm
+        }
+        let moving = restingCat()
+        moving.updatePointerTarget(CGPoint(x: 1, y: 1))
+        XCTAssertEqual(moving.tick(dt: dt).clip, .loaf)
+        moving.updatePointerTarget(CGPoint(x: 80, y: 40))
+        let resumed = moving.tick(dt: dt)
+        XCTAssertTrue([CatClip.walk, .run].contains(resumed.clip))
+        XCTAssertTrue(resumed.soundCues.isEmpty)
+        let clicked = restingCat()
+        clicked.handleRightClick()
+        XCTAssertEqual(clicked.tick(dt: dt).clip, .laoWu)
+    }
+
+    func testResumedTypingInterruptsLoafAtSafeAnchor() {
+        let point = CGPoint(x: 680, y: 404)
+        let sm = CatStateMachine(initialPosition: point, followMode: .onPointer)
+        let zone = TypingAvoidanceZone(
+            exclusionRect: CGRect(x: 500, y: 380, width: 420, height: 48),
+            screenVisibleFrame: CGRect(x: 0, y: 70, width: 1440, height: 805),
+            focusPoint: point
+        )
+        sm.handleTypingAvoidance(zone)
+        let dt = 1.0 / 60.0
+        for _ in 0..<(12 * 60) {
+            if sm.tick(dt: dt).clip == .loaf { break }
+        }
+        XCTAssertEqual(sm.currentClip, .loaf)
+        sm.handleTypingAvoidance(zone)
+        let resumed = sm.tick(dt: dt)
+        XCTAssertTrue(resumed.isAvoidingTypingInput)
+        XCTAssertEqual(resumed.clip, .sit)
+        XCTAssertEqual(resumed.pose.fx.zzz, 0)
     }
 
     func testManualLieDownPreservesFullSequenceFromStandingAndSkipsStandUpFromSitting() {
@@ -389,7 +643,7 @@ final class CatCursorCoreTests: XCTestCase {
         XCTAssertEqual(firstSitLieSnap.progress, CatAnimations.lieDownSeatedProgress, accuracy: 0.02)
 
         var maxPelvisY = firstSitLieSnap.pose.pelvis.y
-        for _ in 0..<100 {
+        for _ in 0..<Int((CatClip.lieDown.duration + CatClip.loaf.duration) / dt) {
             let snap = fromSit.tick(dt: dt)
             maxPelvisY = max(maxPelvisY, snap.pose.pelvis.y)
         }
@@ -577,7 +831,7 @@ final class CatCursorCoreTests: XCTestCase {
         }
 
         for coat in CatCoat.allCases {
-            for clip in [CatClip.walk, .jump, .meow, .purrAndTurn, .spinAndFall, .loading, .sleep, .roll] {
+            for clip in [CatClip.walk, .jump, .meow, .laoWu, .purrAndTurn, .spinAndFall, .loading, .loaf, .sleep, .roll] {
                 let pose = CatAnimations.evaluate(clip: clip, progress: 0.45)
                 ctx.clear(CGRect(x: 0, y: 0, width: size, height: size))
                 CatRenderer.draw(
@@ -598,6 +852,7 @@ final class CatCursorCoreTests: XCTestCase {
             .pawTap(intensity: 0.8),
             .rollWhoosh,
             .meow(pitch: 1.0),
+            .laoWu,
             .purr,
             .spinDizzy,
             .wakeStretch
@@ -622,6 +877,7 @@ final class CatCursorCoreTests: XCTestCase {
         XCTAssertFalse(policy.allows(.rollWhoosh))
         XCTAssertTrue(policy.allows(.meow))
         XCTAssertTrue(policy.allows(.meow(pitch: 1.05)))
+        XCTAssertTrue(policy.allows(.laoWu))
         XCTAssertTrue(policy.allows(.shake))
         XCTAssertTrue(policy.allows(.purr))
         XCTAssertTrue(policy.allows(.spinDizzy))
@@ -631,6 +887,7 @@ final class CatCursorCoreTests: XCTestCase {
         // Turning off meow / shake / sleep gates only their corresponding cues
         policy.meowEnabled = false
         XCTAssertFalse(policy.allows(.meow(pitch: 0.85)))
+        XCTAssertFalse(policy.allows(.laoWu))
         policy.shakeEnabled = false
         XCTAssertFalse(policy.allows(.purr))
         XCTAssertFalse(policy.allows(.spinDizzy))
@@ -660,6 +917,8 @@ final class CatCursorCoreTests: XCTestCase {
 
         let settings = AppSettings(defaults: defaults)
         XCTAssertEqual(settings.soundPolicy, CatSoundPolicy())
+        XCTAssertTrue(settings.reactToLaoWu)
+        settings.reactToLaoWu = false
 
         var observedPolicies: [CatSoundPolicy] = []
         var observedVolumes: [Double] = []
@@ -687,6 +946,7 @@ final class CatCursorCoreTests: XCTestCase {
         // Reloading from the same UserDefaults preserves every sound toggle
         let reloaded = AppSettings(defaults: defaults)
         XCTAssertFalse(reloaded.soundEnabled)
+        XCTAssertFalse(reloaded.reactToLaoWu)
         XCTAssertFalse(reloaded.clickSoundEnabled)
         XCTAssertFalse(reloaded.scrollSoundEnabled)
         XCTAssertTrue(reloaded.meowSoundEnabled)
@@ -1011,7 +1271,7 @@ final class CatCursorCoreTests: XCTestCase {
         let corner = CGPoint(x: 1370, y: 130)
         let dt = 1.0 / 30.0
 
-        // 1. With idleSleepEnabled == true: idle -> sit -> drowsy sit -> lieDown -> sleep -> silent wakeUp -> idle
+        // 1. With idleSleepEnabled == true: idle -> sit -> drowsy sit -> lieDown -> loaf -> sleep -> silent wakeUp -> idle
         let sm = CatStateMachine(
             initialPosition: corner,
             config: CatBehaviorConfig(idleSleepEnabled: true),
@@ -1053,6 +1313,7 @@ final class CatCursorCoreTests: XCTestCase {
         XCTAssertTrue(seenClips.contains(.sit))
         XCTAssertTrue(sawDrowsy, "Corner rest should smoothly transition through drowsy sit before lying down")
         XCTAssertTrue(seenClips.contains(.lieDown))
+        XCTAssertTrue(seenClips.contains(.loaf))
         XCTAssertTrue(seenClips.contains(.sleep))
         XCTAssertTrue(sawWakeAfterSleep, "Corner rest should naturally stretch awake after its nap")
         XCTAssertLessThan(maxLieDownPelvisY, 16.0, "Corner sit -> lieDown must stay seated without standing twitch")
@@ -1070,6 +1331,7 @@ final class CatCursorCoreTests: XCTestCase {
             let snap = awakeSM.tick(dt: dt)
             awakeClips.insert(snap.clip)
             XCTAssertNotEqual(snap.clip, .lieDown)
+            XCTAssertNotEqual(snap.clip, .loaf)
             XCTAssertNotEqual(snap.clip, .sleep)
             XCTAssertTrue(snap.soundCues.isEmpty)
         }
@@ -1809,6 +2071,18 @@ final class CatCursorCoreTests: XCTestCase {
         }
         XCTAssertTrue(sawDockHopping, "Autonomous corner rest should launch Dock hopping when Dock is visible")
         XCTAssertTrue(sawRestingAfterHop, "Cat should return to resting at the corner after finishing Dock hopping")
+
+        // Follow the same seeded schedule through its first nap after Dock play.
+        var restSequence: [CatClip] = []
+        for _ in 0..<(60 * 30) {
+            let snap = activeSM.tick(dt: dt)
+            if [.lieDown, .loaf, .sleep].contains(snap.clip), restSequence.last != snap.clip {
+                XCTAssertEqual(snap.cornerActivity, .resting)
+                restSequence.append(snap.clip)
+            }
+            if snap.clip == .sleep { break }
+        }
+        XCTAssertEqual(restSequence, [.lieDown, .loaf, .sleep])
 
         // 2. Hidden Dock stays peacefully in resting mode without errors
         let hiddenDockEnv = CornerEnvironment(

@@ -40,6 +40,8 @@ public enum CatAnimations {
             return evalLoading(t)
         case .lieDown:
             return evalLieDown(t)
+        case .loaf:
+            return evalLoaf(t)
         case .sleep:
             return evalSleep(t)
         case .wakeUp:
@@ -60,6 +62,8 @@ public enum CatAnimations {
             return evalStretch(t)
         case .meow:
             return evalMeow(t)
+        case .laoWu:
+            return evalLaoWu(t, yaw: yaw)
         case .roll:
             return evalRollCycle(t)
         }
@@ -127,7 +131,7 @@ public enum CatAnimations {
         case tail, eyes, mouth, spinner, shadow, fx
     }
 
-    /// Flat 70-channel serialization of `CatPose` preserving exact part groupings for follow-through lag.
+    /// Flat 72-channel serialization of `CatPose` preserving exact part groupings for follow-through lag.
     private static func packPose(_ p: CatPose) -> [Double] {
         [
             p.root.x, p.root.y, p.root.z, p.root.yaw, p.root.pitch, p.root.roll, p.root.pivotY, p.root.squash,
@@ -145,7 +149,8 @@ public enum CatAnimations {
             p.mouth.open,
             p.spinner.alpha, p.spinner.phase,
             p.shadow.alpha, p.shadow.scale,
-            p.fx.zzz, p.fx.hearts, p.fx.stars, p.fx.impactL, p.fx.impactR, p.fx.purr, p.fx.meow, p.fx.loud, p.fx.boil, p.fx.phase
+            p.fx.zzz, p.fx.hearts, p.fx.stars, p.fx.impactL, p.fx.impactR, p.fx.purr, p.fx.meow, p.fx.loud, p.fx.boil, p.fx.phase, p.fx.laoWu,
+            p.bristle
         ]
     }
 
@@ -169,8 +174,9 @@ public enum CatAnimations {
             fx: CatFXState(
                 zzz: v[60], hearts: v[61], stars: v[62],
                 impactL: v[63], impactR: v[64], purr: v[65],
-                meow: v[66], loud: v[67], boil: v[68], phase: v[69]
-            )
+                meow: v[66], laoWu: v[70], loud: v[67], boil: v[68], phase: v[69]
+            ),
+            bristle: v[71]
         )
     }
 
@@ -282,7 +288,7 @@ public enum CatAnimations {
         }
     }
 
-    // 70 channels total (matches packPose/unpackPose exact indices 0...69)
+    // 72 channels total (matches packPose/unpackPose exact indices 0...71)
     private static let channelPartFull: [PosePart] = [
         .root, .root, .root, .root, .root, .root, .root, .root,
         .pelvis, .pelvis, .pelvis, .pelvis,
@@ -298,7 +304,8 @@ public enum CatAnimations {
         .mouth,
         .spinner, .spinner,
         .shadow, .shadow,
-        .fx, .fx, .fx, .fx, .fx, .fx, .fx, .fx, .fx, .fx
+        .fx, .fx, .fx, .fx, .fx, .fx, .fx, .fx, .fx, .fx, .fx,
+        .chest
     ]
 
     // MARK: - Canonical Stances (`QV`, `mq`, `Jq`, `Bq`, `pA`, `EV` in `clips.js`)
@@ -752,68 +759,90 @@ public enum CatAnimations {
 
     // MARK: - 7. Lie down (`Oq` + `Fq`)
 
-    /// Normalized progress where `lieDown` is fully settled in `sitBase` (including all
-    /// lagged secondary parts such as `.tail` lag 0.05 finishing at 0.31) and immediately
-    /// begins lowering from sitting into sleep (`0.36 -> 1.00`). Used by `CatStateMachine`
-    /// when transitioning directly from `.sit` so the cat does not stand back up first.
-    public static let lieDownSeatedProgress: Double = 0.36
+    /// Sitting cats skip the standing prefix and start lowering their chest here.
+    public static let lieDownSeatedProgress: Double = 0.56
+
+    private static let loafEntry = over(sitBase) { p in
+        p.pelvis = .init(y: 13, z: -12)
+        p.chest = .init(y: 18.5, z: 8)
+        p.head = .init(y: 44, z: 19, yaw: 30 * deg, pitch: 2 * deg, roll: 4 * deg)
+        p.legFL = .init(x: 9.5, z: 27)
+        p.legFR = .init(x: -9.5, z: 27)
+        p.legBL = .init(x: 12, z: -4, curl: 0.45)
+        p.legBR = .init(x: -12, z: -4, curl: 0.45)
+        p.tail.side = 96 * deg
+        p.tail.curlSide = 52 * deg
+        p.eyes.open = 0.42
+    }
 
     private static let lieDownSeq: HermiteSequence = {
-        let q = over(sitBase) { p in
-            p.eyes.open = 1
-            p.head.pitch = 3.0 * deg
-        }
-        let q2 = over(q) { $0.head.y = 61 }
-        let v = over(sitBase) { p in
-            p.pelvis.y = 11; p.pelvis.z = -12
-            p.chest.y = 12; p.chest.z = 6
-            p.head.y = 32; p.head.z = 16; p.head.pitch = 6.0 * deg; p.head.yaw = 8.0 * deg
-            p.legFL.x = 8; p.legFL.z = 24
-            p.legFR.x = -8; p.legFR.z = 24
-            p.legBL.x = 13; p.legBL.z = -5
-            p.legBR.x = -12; p.legBR.z = -6
-            p.tail.side = 112.0 * deg; p.tail.curlSide = 0
-            p.eyes.open = 0.78
-        }
-        let c = over(sleepBase) { p in
-            p.pelvis.y = 13
-            p.head.y = 22; p.head.x = 5; p.head.z = 21
-            p.head.yaw = 36.0 * deg; p.head.roll = 5.0 * deg; p.head.pitch = 2.0 * deg
-            p.chest.y = 13
-            p.legFL.z = 19; p.legFL.curl = 0.6
-            p.legFR.z = 19; p.legFR.curl = 0.6
-            p.tail.curlSide = 100.0 * deg
-            p.eyes.open = 0.08
-        }
-        let a = over(sleepZero) { p in
-            p.root.squash = 0.95
-            p.head.y = 13.2
-            p.fx.zzz = 0
-        }
-        return HermiteSequence(
-            [
-                Keyframe(0.00, idleZero),
-                Keyframe(0.26, q),
-                Keyframe(0.36, q2),
-                Keyframe(0.58, v),
-                Keyframe(0.78, c),
-                Keyframe(0.90, a),
-                Keyframe(1.00, sleepZero)
-            ],
-            lag: [.tail: 0.05, .earL: 0.03, .earR: 0.03, .head: 0.02]
-        )
+        let seated = over(sitBase) { $0.head.pitch = 3 * deg }
+        return HermiteSequence([
+            Keyframe(0, idleZero),
+            Keyframe(0.40, seated),
+            Keyframe(lieDownSeatedProgress, seated),
+            Keyframe(1, loafEntry)
+        ], lag: [.tail: 0.07, .earL: 0.04, .earR: 0.04, .head: 0.03])
     }()
 
     private static func evalLieDown(_ q: Double) -> CatPose {
-        var v = lieDownSeq.evaluate(q)
-        v.eyes.open *= 1.0 - bump(q, 0.33, 0.045)
-        v.legBL.y += 3.5 * bump(q, 0.12, 0.07)
-        v.legBR.y += 3.5 * bump(q, 0.19, 0.07)
-        v.legFL.y += 3.0 * bump(q, 0.43, 0.05)
-        v.legFR.y += 3.0 * bump(q, 0.50, 0.05)
-        v.fx.zzz = ss(0.92, 1.0, q)
-        v.fx.phase = 0
-        return v
+        var p = lieDownSeq.evaluate(q)
+        p.eyes.open *= 1 - bump(q, 0.48, 0.06)
+        p.legBL.y += 3.5 * bump(q, 0.19, 0.11)
+        p.legBR.y += 3.5 * bump(q, 0.29, 0.11)
+        p.legFL.y += 3 * bump(q, 0.68, 0.10)
+        p.legFR.y += 3 * bump(q, 0.82, 0.10)
+        return p
+    }
+
+    // MARK: - Loaf
+
+    private static func evalLoaf(_ q: Double) -> CatPose {
+        let t = q * CatClip.loaf.duration
+        let right = ss(0.04, 0.43, t)
+        let left = ss(0.43, 0.88, t)
+        let settle = ss(0.09, 0.96, t)
+        let breath = bump(t, 1.46, 0.62)
+        let nod = ss(1.63, 2.15, t)
+        let weightShift = bump(t, 0.23, 0.23) - bump(t, 0.65, 0.23)
+        var p = loafEntry
+
+        // Lean on one foreleg while flexing the opposite wrist back beneath the chest.
+        func tuck(_ leg: inout CatPose.LegTarget, _ u: Double) {
+            leg.x *= 1 - 0.50 * u
+            leg.z = mix(leg.z, 8, u)
+            leg.y = 3.4 * sin(.pi * u)
+            leg.curl = 1 - (1 - u) * (1 - u)
+        }
+        tuck(&p.legFR, right)
+        tuck(&p.legFL, left)
+        p.legBL.x -= 3 * settle
+        p.legBR.x += 3 * settle
+        p.legBL.curl += 0.45 * settle
+        p.legBR.curl += 0.45 * settle
+        p.pelvis.z -= 4 * settle
+        p.pelvis.y += 0.7 * breath
+        p.chest.x += 2.5 * weightShift
+        p.chest.roll = -5 * deg * weightShift
+        p.chest.y += -7 * settle + 1.2 * breath
+        p.chest.z += 1.5 * settle
+        p.head.x += 1.8 * weightShift
+        p.head.y += -12 * settle + 0.85 * breath - 2.6 * nod
+        p.head.z += 0.5 * settle
+        p.head.roll += (2 * weightShift - 3 * settle) * deg
+        p.head.pitch += (3 * settle + 4 * nod) * deg
+        p.eyes.open *= (1 - 0.95 * bump(t, 0.97, 0.25)) * (1 - nod)
+        p.earL.splay += (9 * settle + 8 * bump(t, 1.56, 0.12)) * deg
+        p.earR.splay += 9 * deg * settle
+        p.tail.lift -= 9 * deg * settle
+        p.tail.side -= 12 * deg * settle
+        p.tail.curlSide += 93 * deg * ss(0.07, 1.08, t)
+        p.shadow.scale += 0.05 * settle
+
+        // The chin comes down last. Sleep effects start only on entry to .sleep.
+        p = CatPose.lerp(p, sleepZero, t: ss(2.08, CatClip.loaf.duration, t))
+        p.fx.zzz = 0
+        return p
     }
 
     // MARK: - 8. Wake up (`VV` + `hV` + `lV` head-shake)
@@ -1475,6 +1504,87 @@ public enum CatAnimations {
         var v = idleZero
         applyScream(&v, env: meowEnvelope(q), loudness: 1.0, clockSec: q * 1.1)
         return v
+    }
+
+    /// Startle, a sustained broadside warning, then a single strike and recoil.
+    /// The recorded call continues through the swipe. All timings are in seconds.
+    private static func evalLaoWu(_ q: Double, yaw: Double) -> CatPose {
+        let duration = CatClip.laoWu.duration
+        let t = q * duration
+        let brace = ss(0.06, 0.34, t) * (1 - ss(2.51, duration, t))
+        let alert = ss(0, 0.11, t) * (1 - ss(2.63, duration, t))
+        let startle = bump(t, 0.145, 0.145)
+        let load = bump(t, 1.39, 0.16)
+        let thrust = ss(1.415, 1.535, t) * (1 - ss(1.57, 1.78, t))
+        let strike = ss(1.49, 1.585, t) * (1 - ss(1.605, 1.745, t))
+        let recoil = bump(t, 1.805, 0.15)
+        let lean = -4 * startle - 3 * load + 6 * thrust - 3 * recoil
+        let breath = sinTau((t - 0.18) / 1.45) * brace
+        var p = idleZero
+        p.bristle = ss(0.035, 0.32, t) * (1 - ss(2.46, 2.86, t))
+
+        // Shift weight back, turn broadside, then load the hind legs before driving forward.
+        p.root.yaw = (-19 * brace + 15 * thrust) * deg
+        p.pelvis.y += 8.5 * brace - 4 * startle - 6 * load - 2 * recoil
+        p.pelvis.z += lean * 0.7
+        p.chest.y += 2 * brace - 5 * startle - 3 * load - 4 * thrust - 3 * recoil + 0.5 * breath
+        p.chest.z += lean + 1.5 * brace
+        p.chest.x -= 3.5 * win(t, 1.31, 1.84, 0.14)
+        p.chest.roll += (3 * brace + 9 * load - 6 * strike) * deg
+
+        // Set each diagonal pair down in turn. Undo shoulder rotation at the feet
+        // so the supporting paws stay planted through the weight shift and strike.
+        let c = cos(p.root.yaw), s = sin(p.root.yaw)
+        func plant(_ leg: inout CatPose.LegTarget, x: Double, z: Double, weight: Double) {
+            let px = mix(leg.x, x, weight), pz = mix(leg.z, z, weight)
+            leg.x = px * c - pz * s
+            leg.z = px * s + pz * c
+            leg.y = 12 * weight * (1 - weight)
+        }
+        let firstPair = ss(0.025, 0.19, t) * (1 - ss(2.69, duration, t))
+        let secondPair = ss(0.16, 0.325, t) * (1 - ss(2.51, 2.72, t))
+        plant(&p.legFL, x: 6, z: 24, weight: firstPair)
+        plant(&p.legBR, x: -6.5, z: -20, weight: firstPair)
+        plant(&p.legFR, x: -22, z: 27, weight: secondPair)
+        plant(&p.legBL, x: 19, z: -17, weight: secondPair)
+        let lift = win(t, 1.375, 1.815, 0.135)
+        p.legFL.x = mix(p.legFL.x + 4 * lift, 4, strike)
+        p.legFL.z = mix(p.legFL.z - 3 * lift, 48, strike)
+        p.legFL.y += lift * (14 - 14 * strike)
+        p.legFL.curl = 0.46 * lift * (1 - strike)
+        p.fx.impactL = bump(t, 1.61, 0.07)
+
+        // The face holds its bearing while the torso turns underneath it.
+        p.head.x += 8 * brace - 3 * thrust
+        p.head.y += -21 * brace - 13 * startle - 2.5 * load + 2.5 * thrust - 2 * recoil + 0.55 * breath
+        p.head.z += 12 * brace + 0.55 * lean - 4 * startle
+        p.head.yaw = 36 * deg * brace - p.root.yaw
+        p.head.pitch = (4 * brace + 9 * startle - 5 * thrust) * deg
+        p.head.roll = (10 * brace + 3 * breath - 8 * thrust) * deg
+        p.earL.pitch = (13 * alert + 7 * thrust) * deg
+        p.earR.pitch = (22 * alert + 9 * thrust) * deg
+        p.earL.splay = 60 * deg * alert
+        p.earR.splay = 64 * deg * alert
+        p.eyes.open += 0.13 * alert + 0.1 * startle - 0.19 * load - 0.35 * thrust
+        p.eyes.lookX = -0.48 * alert
+        p.eyes.lookY = 0.37 * alert
+
+        // The tail puffs and drops. Only the tip flicks between movements.
+        let flick = bump(t, 0.83, 0.11) - 0.65 * bump(t, 0.98, 0.12)
+                  + bump(t, 1.78, 0.14) - 0.5 * bump(t, 1.96, 0.13)
+        p.tail.lift = mix(p.tail.lift, (39 + 5 * breath + 8 * thrust) * deg, brace)
+        p.tail.curlUp = mix(p.tail.curlUp, (-99 - 5 * breath) * deg, brace)
+        p.tail.side = 12 * deg * brace
+        p.tail.curlSide = mix(p.tail.curlSide, (-8 + 24 * flick) * deg, brace)
+
+        // laoWu.mp3 includes 160 ms of lead-in. Open wide on the onset,
+        // round the jaw on the sustained vowel, then close with the audio fade.
+        let call = ss(0.19, 0.32, t) * (1 - ss(1.97, 2.27, t))
+        let jaw = 0.82 - 0.21 * ss(0.49, 1.03, t) - 0.18 * ss(1.42, 1.97, t)
+        p.fx.laoWu = call
+        p.fx.boil = floor(t * 7).truncatingRemainder(dividingBy: 3) * call
+        p.mouth.open = call * jaw * (1 + 0.04 * sinTau(t * 7.5))
+        return yaw > 0 && alert > 0 ? p.mirroredX() : p
     }
 
     // MARK: - 16. Roll (`Y` + `l`, plus interactive scroll curl helper)

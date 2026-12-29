@@ -200,6 +200,8 @@ public struct CatPose: Equatable, Sendable {
     public var spinner: Spinner
     public var shadow: Shadow
     public var fx: CatFXState
+    /// Strength of the raised coat and arched spine during the warning and swipe.
+    public var bristle: Double
 
     public init(
         root: Root = Root(),
@@ -217,7 +219,8 @@ public struct CatPose: Equatable, Sendable {
         mouth: Mouth = Mouth(),
         spinner: Spinner = Spinner(),
         shadow: Shadow = Shadow(),
-        fx: CatFXState = CatFXState()
+        fx: CatFXState = CatFXState(),
+        bristle: Double = 0
     ) {
         self.root = root
         self.pelvis = pelvis
@@ -235,6 +238,7 @@ public struct CatPose: Equatable, Sendable {
         self.spinner = spinner
         self.shadow = shadow
         self.fx = fx
+        self.bristle = bristle
     }
 
     /// Exact `CatPose.rest()` from `pose.js`.
@@ -347,10 +351,12 @@ public struct CatPose: Equatable, Sendable {
                 impactR: mix(a.fx.impactR, b.fx.impactR),
                 purr: mix(a.fx.purr, b.fx.purr),
                 meow: mix(a.fx.meow, b.fx.meow),
+                laoWu: mix(a.fx.laoWu, b.fx.laoWu),
                 loud: mix(a.fx.loud, b.fx.loud),
                 boil: mix(a.fx.boil, b.fx.boil),
                 phase: mix(a.fx.phase, b.fx.phase)
-            )
+            ),
+            bristle: mix(a.bristle, b.bristle)
         )
     }
 
@@ -574,9 +580,11 @@ public struct SolvedCatRig: Sendable {
     }
 
     @inline(__always)
-    public static func tailRadius(_ index: Double) -> Double {
+    public static func tailRadius(_ index: Double, bristle: Double = 0) -> Double {
         let u = pow(index / Double(CatRigSpec.tailN), 0.9)
-        return CatRigSpec.tailR0 + (CatRigSpec.tailR1 - CatRigSpec.tailR0) * u
+        let base = CatRigSpec.tailR0 + (CatRigSpec.tailR1 - CatRigSpec.tailR0) * u
+        // Keep volume near the tip instead of tapering to a thin line when alarmed.
+        return base + bristle * (2.5 + u * (6.2 - 4.8 * u))
     }
 }
 
@@ -715,7 +723,7 @@ public enum CatRigSolver {
 
         var backVec = Vec3(-fwd.x * upFactor, 1.0 - upFactor, -fwd.z * upFactor)
         backVec = (backVec - spineDir * backVec.dot(spineDir)).normalized(fallback: Vec3(0, 1, 0))
-        let arch = clamp(1.5 + (28.0 - spineLen) * 0.35, -2.0, 7.0)
+        let arch = clamp(1.5 + (28.0 - spineLen) * 0.35, -2.0, 7.0) + 22 * pose.bristle
         let midLocal = fPelvis.lerped(to: fChest, t: 0.5) + backVec * arch
 
         // Automatic body lift so pelvis/chest never sink below ground during pitch/roll/squash
@@ -819,7 +827,7 @@ public enum CatRigSolver {
         let rootY = pose.root.y
         let groundWeight = clamp(tailP.ground, 0.0, 1.0)
         if groundWeight > 0 {
-            p0.y = max(p0.y, mix(p0.y, rootY + SolvedCatRig.tailRadius(0), groundWeight))
+            p0.y = max(p0.y, mix(p0.y, rootY + SolvedCatRig.tailRadius(0, bristle: pose.bristle), groundWeight))
         }
         tailPts.append(p0)
 
@@ -836,7 +844,10 @@ public enum CatRigSolver {
             let u = Double(idx) / Double(tailN)
             let waveVal = tailP.wave * sin(tailP.phase - 3.6 * u) * (0.15 + 0.85 * u)
             let dSide = tailP.curlSide / Double(tailN) + (waveVal - prevWave)
-            let dUp = tailP.curlUp / Double(tailN)
+            // In a threat display the tail bends near the base, then hangs stiffly.
+            // Integrate a triangular weight over the first two thirds, preserving total curl.
+            let bend = max(0, 3 * (1 - 1.5 * (Double(idx) - 0.5) / Double(tailN)))
+            let dUp = tailP.curlUp / Double(tailN) * mix(1, bend, pose.bristle)
             prevWave = waveVal
 
             let tanSide = (tTan + latAxis * (-tan(clamp(dSide, -1.2, 1.2)))).normalized()
@@ -847,7 +858,7 @@ public enum CatRigSolver {
 
             let prevPt = tailPts[idx - 1]
             var nextPt = prevPt + tTan * segLen
-            let floorY = rootY + SolvedCatRig.tailRadius(Double(idx))
+            let floorY = rootY + SolvedCatRig.tailRadius(Double(idx), bristle: pose.bristle)
 
             if groundWeight > 0 && nextPt.y < floorY {
                 let rawPt = nextPt

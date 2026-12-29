@@ -424,7 +424,7 @@ private final class RigWorkspace {
         startIdx = count
         let tailN = CatRigSpec.tailN
         for i in 0...tailN {
-            addSphere(Self.partTail, rig.tail[i], SolvedCatRig.tailRadius(Double(i)), floorY: nil)
+            addSphere(Self.partTail, rig.tail[i], SolvedCatRig.tailRadius(Double(i), bristle: pose.bristle), floorY: nil)
             if hi && i < tailN {
                 let pPrev = rig.tail[max(0, i - 1)]
                 let pCur = rig.tail[i]
@@ -435,7 +435,7 @@ private final class RigWorkspace {
                     (9.0 * (pCur.y + pNext.y) - pPrev.y - pNext2.y) / 16.0,
                     (9.0 * (pCur.z + pNext.z) - pPrev.z - pNext2.z) / 16.0
                 )
-                addSphere(Self.partTail, midPt, SolvedCatRig.tailRadius(Double(i) + 0.5), floorY: nil)
+                addSphere(Self.partTail, midPt, SolvedCatRig.tailRadius(Double(i) + 0.5, bristle: pose.bristle), floorY: nil)
             }
         }
         spans.append(Span(part: Self.partTail, a: startIdx, b: count - 1, rim: 1))
@@ -1034,6 +1034,8 @@ public enum CatRenderer {
         ws.projectSupports(dirStep: dirStep)
         ws.evaluateSDF(scale: effScale, dirStep: dirStep, rig: rig, pose: pose)
 
+        let tufts = pose.bristle > 0.01 ? raisedFur(rig: rig, amount: pose.bristle) : nil
+
         // 4. Die-cut white sticker outline (`iso = outline * stickerOutlineScale`, 6 smoothing passes)
         if options.stickerOutlineScale > 0.01 {
             let outlineIso = Float(CatRigSpec.outline * options.stickerOutlineScale)
@@ -1042,12 +1044,25 @@ public enum CatRenderer {
             ctx.setFillColor(palette.sticker)
             ctx.addPath(outlinePath)
             ctx.fillPath()
+            if let tufts {
+                ctx.saveGState()
+                ctx.addPath(tufts)
+                ctx.setStrokeColor(palette.sticker)
+                ctx.setLineWidth(CGFloat(outlineIso * 2))
+                ctx.setLineJoin(.round)
+                ctx.drawPath(using: .fillStroke)
+                ctx.restoreGState()
+            }
         }
 
         // 5. Fur silhouette (`iso = 0`, 1 smoothing pass)
         let furLoops = ws.marchingSquares(grid: ws.mergedSDF, iso: 0.0, smoothPasses: 1)
         let furPath = makeSmoothContourPath(loops: furLoops)
         ctx.setFillColor(palette.fur)
+        if let tufts {
+            ctx.addPath(tufts)
+            ctx.fillPath()
+        }
         ctx.addPath(furPath)
         ctx.fillPath()
 
@@ -1070,7 +1085,7 @@ public enum CatRenderer {
         drawFace(in: ctx, ws: ws, rig: rig, pose: pose, palette: palette, effScale: effScale, hi: hi)
 
         // 8. 3D depth-aware crease/rim highlights (`zq`)
-        drawDepthRim(in: ctx, ws: ws, rig: rig, rimColor: palette.rim, effScale: effScale)
+        drawDepthRim(in: ctx, ws: ws, rig: rig, rimColor: palette.rim, effScale: effScale, bristle: pose.bristle)
 
         // 9. Front-layer comic FX (front stars, Zzz, hearts, MEOW! bubble, front paw impact)
         drawFX(in: ctx, rig: rig, pose: pose, layer: .front, viewBounds: viewRectRig)
@@ -1079,6 +1094,51 @@ public enum CatRenderer {
         if options.showBones {
             drawBones(in: ctx, rig: rig, scale: rigScale)
         }
+    }
+
+    // The roots follow the projected spine and tail, including the bend during a strike.
+    // Fixed spacing on the rig keeps individual tufts from jumping between frames.
+    private static func raisedFur(rig: SolvedCatRig, amount: Double) -> CGPath {
+        let path = CGMutablePath()
+        func tuft(at center: Vec3, along direction: Vec3, side: Double, radius: Double,
+                  width: Double, height: Double, sweep: Double) {
+            let p = CatRigSolver.projectRigYDown(center)
+            let d = CatRigSolver.projectRigYDown(direction)
+            let length = hypot(d.x, d.y)
+            guard length > 0.001 else { return }
+            let tx = d.x / length, ty = d.y / length
+            let lift = height * amount * smooth(0.2, 0.75, length / direction.length)
+            func point(_ x: Double, _ y: Double) -> CGPoint {
+                CGPoint(x: p.x + tx * x + ty * side * y, y: p.y + ty * x - tx * side * y)
+            }
+            let root = radius - 2.5
+            let tip = radius - 0.7 + lift
+            path.move(to: point(-width, root))
+            path.addQuadCurve(to: point(sweep, tip), control: point(-width * 0.2, radius + lift * 0.65))
+            path.addQuadCurve(to: point(width * 0.7, root), control: point(sweep * 0.47, radius + lift * 0.23))
+            path.closeSubpath()
+        }
+
+        // A few asymmetric clumps, swept from the shoulders towards the hips.
+        let side = smooth(-6, 6, rig.pelvis.x - rig.chest.x) * 2 - 1
+        let scale = clamp(pow(28 / max(rig.spineLen, 8), 0.25), 0.93, 1.13)
+        let ridge = [(0.19, 2.8, 3.0), (0.24, 4.4, 4.1), (0.33, 3.6, 4.0),
+                     (0.44, 5.9, 5.0), (0.51, 3.9, 4.6), (0.59, 4.9, 5.8),
+                     (0.68, 4.2, 4.5), (0.81, 3.6, 4.7), (0.89, 2.9, 4.6)]
+        for (u, h, skew) in ridge {
+            let pos = Vec3.bezier(rig.chest, rig.mid, rig.pelvis, t: u)
+            let tangent = (rig.mid - rig.chest).lerped(to: rig.pelvis - rig.mid, t: u)
+            tuft(at: pos, along: tangent, side: side, radius: 14.5 * scale,
+                 width: 5.5, height: h, sweep: skew)
+        }
+        for i in 1..<CatRigSpec.tailN {
+            let tangent = rig.tail[i + 1] - rig.tail[i - 1]
+            let r = SolvedCatRig.tailRadius(Double(i), bristle: amount)
+            let edge = i.isMultiple(of: 2) ? 1.0 : -1.0
+            tuft(at: rig.tail[i], along: tangent, side: edge, radius: r,
+                 width: 4.9, height: i.isMultiple(of: 3) ? 3.6 : 2.5, sweep: i == 1 ? 2.7 : 5.2)
+        }
+        return path
     }
 
     // MARK: - Quadratic Bezier Loop Path Builder (`Xq`)
@@ -1227,7 +1287,8 @@ public enum CatRenderer {
         ws: RigWorkspace,
         rig: SolvedCatRig,
         rimColor: CGColor,
-        effScale: Double
+        effScale: Double,
+        bristle: Double
     ) {
         let rimWidth = max(0.85, 1.0 / effScale)
         ctx.setFillColor(rimColor)
@@ -1250,8 +1311,8 @@ public enum CatRenderer {
             } else {
                 mask = selfBit | (1 << RigWorkspace.partSkull)
             }
-            let dMin: Double = rimKind == 3 ? 5.0 : (rimKind == 2 ? 0.8 : 0.6)
-            let dMax: Double = rimKind == 3 ? 14.0 : (rimKind == 2 ? 5.0 : 3.6)
+            let dMin: Double = rimKind == 3 ? mix(5.0, 0.25, bristle) : (rimKind == 2 ? 0.8 : 0.6)
+            let dMax: Double = rimKind == 3 ? mix(14.0, 3.0, bristle) : (rimKind == 2 ? 5.0 : 3.6)
             let earTip: (x: Double, y: Double, depth: Double)? = rimKind == 3
                 ? CatRigSolver.projectRigYDown(sp.part == RigWorkspace.partEarL ? rig.earL.tip : rig.earR.tip)
                 : nil
@@ -1303,7 +1364,7 @@ public enum CatRenderer {
                     if bgDepth > -1e8 && bgDepth < myDepth + 0.4 {
                         var val = smooth(dMin, dMax, myDepth - bgDepth) * smooth(0.8, 2.6, inside)
                         if let tip = earTip {
-                            val *= 1.0 - smooth(7.0, 15.0, hypot(ux - tip.x, uy - tip.y))
+                            val *= 1.0 - smooth(7.0 + 7 * bristle, 15.0 + 8 * bristle, hypot(ux - tip.x, uy - tip.y))
                         }
                         weight[q] = val
                         if val > 0 { anyPositive = true }
@@ -1589,7 +1650,7 @@ public enum CatRenderer {
             let tan = (rig.tail[idx + 1] - rig.tail[idx]).normalized(fallback: Vec3(0, 1, 0))
             drawSurfaceBand(
                 in: ctx, ws: ws,
-                sampleAt: ringSampler(center: pos, tangent: tan, upHint: viewUp, radius: SolvedCatRig.tailRadius(u), arcSpan: 1.75),
+                sampleAt: ringSampler(center: pos, tangent: tan, upHint: viewUp, radius: SolvedCatRig.tailRadius(u, bristle: pose.bristle), arcSpan: 1.75),
                 halfWidth: 1.25, steps: 10, depthBias: 2.0, taper: false
             )
         }
@@ -1601,7 +1662,7 @@ public enum CatRenderer {
             for u in [10.9, 11.4, 12.0] {
                 let idx = min(tailN - 1, Int(floor(u)))
                 let pt = CatRigSolver.projectRigYDown(rig.tail[idx].lerped(to: rig.tail[idx + 1], t: u - Double(idx)))
-                let r = SolvedCatRig.tailRadius(u) + 0.9
+                let r = SolvedCatRig.tailRadius(u, bristle: pose.bristle) + 0.9
                 ctx.move(to: CGPoint(x: pt.x + r, y: pt.y))
                 ctx.addArc(center: CGPoint(x: pt.x, y: pt.y), radius: CGFloat(r), startAngle: 0, endAngle: CGFloat(tau), clockwise: false)
             }
@@ -1802,7 +1863,7 @@ public enum CatRenderer {
             let decal = makeSkullDecal(
                 ws: ws, rig: rig,
                 az: side * CatRigSpec.eyeAz + clamp(eyes.lookX, -1, 1) * 0.09,
-                el: CatRigSpec.eyeEl + clamp(eyes.lookY, -1, 1) * 0.09
+                el: CatRigSpec.eyeEl + clamp(eyes.lookY, -1, 1) * 0.09 + 0.13 * pose.bristle
             )
             let vis = smooth(0.08, 0.26, decal(0, 0).f)
             if vis <= 0 { continue }
@@ -1842,6 +1903,8 @@ public enum CatRenderer {
             }
             topLift = mix(topLift, 0.62, happyVal)
             botDrop = mix(botDrop, 0.62, happyVal)
+            let glare = smooth(0.1, 0.92, pose.bristle) * (1 - isLid)
+            let narrow = smooth(0.0, 0.36, 1.13 - openVal)
             let yOff = mix(mix(1.2, 0.0, p), -2.0, happyVal)
             let xScale = mix(1.0, 1.04, max(happyVal, 1.0 - p))
 
@@ -1851,8 +1914,14 @@ public enum CatRenderer {
                 let ang = Double(k) / Double(segs) * tau
                 let sv = sin(ang)
                 let cv = cos(ang)
-                let lx = cv * radius * xScale
-                let ly = yOff + radius * ((sv > 0 ? topLift * sv : -botDrop * sv) - (sv > 0 ? tilt * cv * sv : 0.0))
+                let lx = cv * radius * mix(xScale, 1.16, glare)
+                var ly = yOff + radius * ((sv > 0 ? topLift * sv : -botDrop * sv) - (sv > 0 ? tilt * cv * sv : 0.0))
+                if glare > 0 {
+                    // Hold the inner corner low and sweep the outer corner up.
+                    let slope = side * cv * (0.52 + 0.10 * narrow)
+                    let lid = sv > 0 ? 0.42 * sv * sv : sv * (1 - 0.37 * cv * cv)
+                    ly = mix(ly, radius * (slope + lid * (1 - 0.27 * narrow)), glare)
+                }
                 pts.append(decal(lx, ly))
             }
 
@@ -1978,6 +2047,19 @@ public enum CatRenderer {
     // MARK: - Comic & Atmospheric FX (`qV`, `yV`, `cV`, `AV`)
 
     private static let letterGlyphs: [Character: (width: Double, strokes: [[(Double, Double)]])] = [
+        "老": (14, [
+            [(2, 0), (10, 0)], [(6, -2.1), (6, 3)], [(0.4, 3), (13.6, 3)],
+            [(12, -1), (8.5, 3.1), (4.5, 6.1), (0.3, 8.2)],
+            [(5, 6.1), (5, 10.6), (5.9, 11.8), (12, 11.8), (13, 9.6)],
+            [(5, 8.8), (11.3, 5.8)]
+        ]),
+        "吴": (14, [
+            [(2.6, -1.8), (11.4, -1.8), (11.4, 2.2), (2.6, 2.2), (2.6, -1.8)],
+            [(1.9, 5), (12.1, 5)], [(0.4, 7.8), (13.6, 7.8)],
+            [(7, 5), (6.5, 8.5), (4.2, 10.9), (0.7, 12.3)],
+            [(7.5, 7.8), (9.6, 10.4), (13.3, 12.3)]
+        ]),
+        "～": (8, [[(0, 5.6), (1.7, 4), (3.7, 4.9), (6.3, 6), (8, 4.5)]]),
         "M": (10.6, [[(0.2, 10.3), (0.9, 0.1), (4.7, 6.6), (8.5, -0.3), (9.5, 10.0)]]),
         "E": (6.6, [[(6.3, 0.2), (0.5, 0.0), (0.0, 9.8), (6.6, 10.1)], [(-0.3, 5.1), (5.3, 4.6)]]),
         "O": (9.4, [[(5.4, -0.2), (1.5, 0.9), (-0.1, 5.2), (1.8, 9.4), (5.2, 10.1), (8.8, 8.0), (9.3, 4.0), (7.3, 0.6), (4.0, 0.1)]]),
@@ -2063,8 +2145,10 @@ public enum CatRenderer {
         viewBounds: (Double, Double, Double, Double)?
     ) {
         let loud = clamp(fx.loud, 0.0, 1.0)
-        let meowVal = clamp(fx.meow, 0.0, 1.0)
-        let word = loud > 0.5 ? "MEOW!" : "MEOW"
+        let callingWu = fx.laoWu > fx.meow
+        let meowVal = clamp(max(fx.meow, fx.laoWu), 0.0, 1.0)
+        let word = callingWu ? "老吴～" : (loud > 0.5 ? "MEOW!" : "MEOW")
+        let jitter = callingWu ? 0.10 : 0.32
         let spacing = 3.1
         let boilSeed = fx.boil * 31.0
         let scale = mix(0.72, 1.0, loud) * mix(0.35, 1.0, meowVal)
@@ -2080,6 +2164,9 @@ public enum CatRenderer {
         let biasX = clamp(rig.headAxisZ.x / CatRigSpec.headScale * 1.5, -1.0, 1.0)
         var bx = head2D.x + biasX * 24.0
         var by = head2D.y - 53.5 - 4.0 * loud
+        if callingWu {
+            by = min(by, CatRigSolver.projectRigYDown(rig.spine).y - 36)
+        }
         if let vb = viewBounds {
             bx = clamp(bx, vb.0 + rx + 5.0, max(vb.0 + rx + 5.0, vb.2 - rx - 5.0))
             by = clamp(by, vb.1 + ry + 4.5, max(vb.1 + ry + 4.5, vb.3))
@@ -2155,14 +2242,15 @@ public enum CatRenderer {
                 pts.reserveCapacity(stroke.count)
                 for (dIdx, rawPt) in stroke.enumerated() {
                     let seed = Double(uIdx * 40 + sIdx * 9 + dIdx) + boilSeed
-                    let lx = (rawPt.0 - glyph.width * 0.5 + hashNoise(seed) * 0.32) * scale
-                    let ly = (rawPt.1 - 5.0 + hashNoise(seed + 0.5) * 0.32) * scale
+                    let lx = (rawPt.0 - glyph.width * 0.5 + hashNoise(seed) * jitter) * scale
+                    let ly = (rawPt.1 - 5.0 + hashNoise(seed + 0.5) * jitter) * scale
                     pts.append(CGPoint(
                         x: cursorX + glyph.width * 0.5 * scale + lx * cr - ly * sr,
                         y: by + jit.1 * scale + lx * sr + ly * cr
                     ))
                 }
-                ctx.setLineWidth(CGFloat((2.45 + 0.35 * hashNoise(Double(uIdx * 3 + sIdx))) * scale))
+                let width = callingWu ? 1.55 : 2.45 + 0.35 * hashNoise(Double(uIdx * 3 + sIdx))
+                ctx.setLineWidth(CGFloat(width * scale))
                 ctx.beginPath()
                 ctx.move(to: pts[0])
                 for r in 1..<pts.count {
@@ -2200,7 +2288,7 @@ public enum CatRenderer {
     ) {
         let fx = pose.fx
         guard fx.zzz > 0.01 || fx.hearts > 0.01 || fx.stars > 0.01 ||
-              fx.impactL > 0.01 || fx.impactR > 0.01 || fx.purr > 0.01 || fx.meow > 0.01 else {
+              fx.impactL > 0.01 || fx.impactR > 0.01 || fx.purr > 0.01 || max(fx.meow, fx.laoWu) > 0.01 else {
             return
         }
         let gPhase = fx.phase - floor(fx.phase)
@@ -2306,7 +2394,7 @@ public enum CatRenderer {
         }
 
         // 4. Hand-drawn MEOW! speech bubble (front layer)
-        if isFront && fx.meow > 0.01 {
+        if isFront && max(fx.meow, fx.laoWu) > 0.01 {
             drawMeowBubble(in: ctx, rig: rig, fx: fx, viewBounds: viewBounds)
         }
 
