@@ -26,7 +26,11 @@ public struct CatPalette: Sendable {
     public static let colAmber = hex(0xEAB73C)
     public static let colGrey = hex(0x8D8D8D)
 
-    public static func palette(for coat: CatCoat) -> CatPalette {
+    private static let palettes = Dictionary(uniqueKeysWithValues: CatCoat.allCases.map { ($0, makePalette($0)) })
+
+    public static func palette(for coat: CatCoat) -> CatPalette { palettes[coat]! }
+
+    private static func makePalette(_ coat: CatCoat) -> CatPalette {
         switch coat {
         case .black:
             // Exact `QV.black` from cat-cursor-xi.vercel.app
@@ -101,7 +105,7 @@ public struct CatPalette: Sendable {
 
 // MARK: - Thread-Local Reusable SDF & Ellipsoid Scratch Workspace
 
-private final class RigWorkspace {
+final class RigWorkspace {
     static let maxEllipsoids = 160
     static let numDirs = 48
     static let partBody = 0
@@ -199,7 +203,39 @@ private final class RigWorkspace {
         return ws
     }
 
-    func ensureGrid(scale: Double) {
+    /// Bound both the projected silhouette and all shadow layers. Keep the
+    /// full viewport for decorations, which can extend independently of the rig.
+    func liveSize(canvas: CGSize, pose: CatPose, ppu: Double, scale: Double,
+                  options: CatRenderer.RenderOptions) -> CGSize {
+        let unit = CatProjection.rigScale(for: ppu)
+        guard !options.showBones, !options.showPlatform, !pose.fx.isVisible,
+              pose.spinner.alpha <= 0.01, unit * scale <= 3,
+              options.stickerOutlineScale <= 1 else { return canvas }
+        let offset = ppu * CatProjection.renderAnchorYFactor
+        let shadow = pose.shadow.scale
+        var extentX = 0.0, extentY = 0.0
+        for i in 0..<count {
+            // The contour grid ends sdfPad + one grid step beyond the hull.
+            // Extra space covers the antialiased edges, rim and shadow filter.
+            extentX = max(extentX, (abs(cx[i]) + cxx[i].squareRoot() + 12) * unit)
+            extentY = max(extentY, abs(cy[i] * unit + offset) + (cyy[i].squareRoot() + 12) * unit)
+            let pad = 4.5 * (0.55 + max(0, wy[i]) / 38)
+            let sx = pose.root.x + (shX[i] - pose.root.x) * shadow
+            let sz = pose.root.z + (shZ[i] - pose.root.z) * shadow
+            extentX = max(extentX, (abs(sx) + shXX[i].squareRoot() * shadow + pad) * unit)
+            extentY = max(extentY, abs(sz * unit * CatRigSpec.sinElev + offset)
+                          + (shZZ[i].squareRoot() * shadow + pad) * unit * CatRigSpec.sinElev)
+        }
+        // Equal, integral insets preserve the subpixel phase. Use 16 pt blocks
+        // to keep the layer image size stable through small pose changes.
+        func side(_ full: Double, _ edge: Double) -> Double {
+            let half = max(edge + 4, 1.35 * ppu)
+            return full - 2 * max(0, floor(full * 0.5 - ceil(half / 16) * 16))
+        }
+        return CGSize(width: side(canvas.width, extentX), height: side(canvas.height, extentY))
+    }
+
+    func ensureGrid(scale: Double, allocate: Bool = true) {
         var minX = 1e9, minY = 1e9, maxX = -1e9, maxY = -1e9
         for i in 0..<count {
             let rx = cxx[i].squareRoot()
@@ -216,7 +252,7 @@ private final class RigWorkspace {
         gridW = Int(ceil((maxX + Self.sdfPad - gridX0) / step)) + 1
         gridH = Int(ceil((maxY + Self.sdfPad - gridY0) / step)) + 1
         let total = gridW * gridH
-        if total > gridCap {
+        if allocate && total > gridCap {
             gridCap = Int(ceil(Double(total) * 1.3))
             partSDF = (0..<9).map { _ in [Float](repeating: Self.sdfFar, count: gridCap) }
             mergedSDF = [Float](repeating: Self.sdfFar, count: gridCap)
@@ -697,7 +733,44 @@ private final class RigWorkspace {
         }
     }
 
-    /// Builds and smoothly blends the 9-part SDF fields into `mergedSDF` (`bA` in `rig.js`).
+    @inline(__always) private func smooth(_ e0: Double, _ e1: Double, _ x: Double) -> Double {
+        let f = min(max((x - e0) / (e1 - e0), 0.0), 1.0)
+        return f * f * (3.0 - 2.0 * f)
+    }
+
+    /// Both rasterizers use the same pairings between the feet and the chest.
+    func bellyWelds(rig: SolvedCatRig, pose: CatPose, weld: (Int, Int, Double) -> Void) -> Double {
+        let rootY = pose.root.y
+        let up = rig.up
+        let crouch = (1.0 - smooth(17.0, 24.0, rig.pelvis.y - rootY)) * (1.0 - smooth(0.2, 0.6, abs(pose.root.roll)))
+        if crouch > 0.02 {
+            var feet: [(idx: Int, up: Double)] = []
+            for sp in spans where sp.rim == 1 && sp.part != Self.partTail {
+                feet.append((sp.b, max(0.0, wy[sp.b] - rootY - 5.0)))
+            }
+            if feet.count >= 4 {
+                for q in 0..<4 {
+                    for m in (q + 1)..<4 {
+                        weld(
+                            feet[q].idx,
+                            feet[m].idx,
+                            14.0 * (1.0 - crouch) + 1.2 * max(feet[q].up, feet[m].up)
+                        )
+                    }
+                    if q < 2 && up > 0.05 {
+                        weld(
+                            chestAt,
+                            feet[q].idx,
+                            14.0 * (1.0 - crouch * up) + 1.2 * feet[q].up
+                        )
+                    }
+                }
+            }
+        }
+
+        return crouch
+    }
+
     func evaluateSDF(scale: Double, dirStep: Int, rig: SolvedCatRig, pose: CatPose) {
         ensureGrid(scale: scale)
         let total = gridW * gridH
@@ -723,43 +796,9 @@ private final class RigWorkspace {
             }
         }
 
-        // Crouch / loaf belly fill (`g` in `bA`)
-        @inline(__always) func smooth(_ e0: Double, _ e1: Double, _ x: Double) -> Double {
-            let f = min(max((x - e0) / (e1 - e0), 0.0), 1.0)
-            return f * f * (3.0 - 2.0 * f)
-        }
-        let rootY = pose.root.y
-        let up = rig.up
-        let crouch = (1.0 - smooth(17.0, 24.0, rig.pelvis.y - rootY)) * (1.0 - smooth(0.2, 0.6, abs(pose.root.roll)))
-        if crouch > 0.02 {
-            var feet: [(idx: Int, up: Double)] = []
-            for sp in spans where sp.rim == 1 && sp.part != Self.partTail {
-                feet.append((sp.b, max(0.0, wy[sp.b] - rootY - 5.0)))
-            }
-            if feet.count >= 4 {
-                for q in 0..<4 {
-                    for m in (q + 1)..<4 {
-                        stampSegmentSDF(
-                            grid: &partSDF[Self.partBody],
-                            r: feet[q].idx,
-                            y: feet[m].idx,
-                            dirStep: dirStep,
-                            smoothK: 0.0,
-                            shrink: 14.0 * (1.0 - crouch) + 1.2 * max(feet[q].up, feet[m].up)
-                        )
-                    }
-                    if q < 2 && up > 0.05 {
-                        stampSegmentSDF(
-                            grid: &partSDF[Self.partBody],
-                            r: chestAt,
-                            y: feet[q].idx,
-                            dirStep: dirStep,
-                            smoothK: 0.0,
-                            shrink: 14.0 * (1.0 - crouch * up) + 1.2 * feet[q].up
-                        )
-                    }
-                }
-            }
+        let crouch = bellyWelds(rig: rig, pose: pose) { a, b, shrink in
+            stampSegmentSDF(grid: &partSDF[Self.partBody], r: a, y: b, dirStep: dirStep,
+                            smoothK: 0, shrink: shrink)
         }
 
         @inline(__always) func blurCount(_ r: Double) -> Int {
@@ -921,7 +960,7 @@ private final class RigWorkspace {
 // MARK: - High-DPI CoreGraphics SDF-Metaball Cat Renderer (Ported 1:1 from `rig.js`)
 
 public enum CatRenderer {
-    public struct RenderOptions: Sendable {
+    public struct RenderOptions: Equatable, Sendable {
         public var coat: CatCoat
         public var showBones: Bool
         public var showShadow: Bool
@@ -943,6 +982,58 @@ public enum CatRenderer {
             self.showPlatform = showPlatform
             self.platformActiveDirection = platformActiveDirection
             self.stickerOutlineScale = stickerOutlineScale
+        }
+    }
+
+    /// Keep the full drawing coordinates and clear only the previous frame's ink.
+    public final class LiveSurface {
+        private var context: CGContext?
+        private var contextScale = 0.0
+
+        public func releaseBuffers() { context = nil }
+        private var dirty = CGRect.zero
+        public init() {}
+
+        public func frame(size: CGSize, pose: CatPose, yaw: Double, pixelsPerUnit ppu: Double,
+                          scale: Double, options: RenderOptions) -> CGImage? {
+            let width = Int(ceil(size.width * scale)), height = Int(ceil(size.height * scale))
+            if context?.width != width || context?.height != height || contextScale != scale {
+                let format = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+                context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                    space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: format)
+                context?.scaleBy(x: scale, y: scale)
+                contextScale = scale
+                dirty = CGRect(origin: .zero, size: size)
+            }
+            guard let context else { return nil }
+            context.clear(dirty)
+            let rect = CGRect(origin: .zero, size: size)
+            CatRenderer.draw(in: context, rect: rect, pose: pose, yaw: yaw, pixelsPerUnit: ppu, options: options)
+            let area = RigWorkspace.current().liveSize(canvas: size, pose: pose, ppu: ppu, scale: scale, options: options)
+            dirty = rect.insetBy(dx: (size.width - area.width) * 0.5, dy: (size.height - area.height) * 0.5)
+            // A cropped CGImage can still retain the entire bitmap via copy-on-write.
+            // Give Core Animation an independent copy of just the occupied rows.
+            let pixels = dirty.applying(.init(scaleX: scale, y: scale)).integral
+            let rowBytes = Int(pixels.width) * 4
+            let rows = Int(pixels.height)
+            guard !pixels.isEmpty, pixels.minX >= 0, pixels.minY >= 0,
+                  pixels.maxX <= CGFloat(width), pixels.maxY <= CGFloat(height),
+                  let base = context.data, let space = context.colorSpace else { return nil }
+            let stride = context.bytesPerRow
+            let start = base + (height - Int(pixels.maxY)) * stride + Int(pixels.minX) * 4
+            let size = rows * rowBytes
+            let copy = UnsafeMutableRawPointer.allocate(byteCount: size, alignment: 64)
+            for y in 0..<rows {
+                (copy + y * rowBytes).copyMemory(from: start + y * stride, byteCount: rowBytes)
+            }
+            guard let provider = CGDataProvider(dataInfo: nil, data: copy, size: size,
+                                                releaseData: { _, ptr, _ in ptr.deallocate() }) else {
+                copy.deallocate()
+                return nil
+            }
+            return CGImage(width: Int(pixels.width), height: rows, bitsPerComponent: 8, bitsPerPixel: 32,
+                           bytesPerRow: rowBytes, space: space, bitmapInfo: context.bitmapInfo,
+                           provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
         }
     }
 
@@ -1388,7 +1479,7 @@ public enum CatRenderer {
     }
 
     private static func drawSurfaceBand(
-        in ctx: CGContext,
+        in ctx: any CatInk,
         ws: RigWorkspace,
         sampleAt: (Double) -> SurfaceSample,
         halfWidth: Double,
@@ -1502,7 +1593,7 @@ public enum CatRenderer {
     }
 
     private static func drawStripes(
-        in ctx: CGContext,
+        in ctx: any CatInk,
         ws: RigWorkspace,
         rig: SolvedCatRig,
         pose: CatPose,
@@ -1664,7 +1755,7 @@ public enum CatRenderer {
     }
 
     /// Subtle white chest bib & paw mittens for the Tuxedo coat, clipped cleanly inside the SDF silhouette.
-    private static func drawTuxedoMarkings(in ctx: CGContext, rig: SolvedCatRig) {
+    private static func drawTuxedoMarkings(in ctx: any CatInk, rig: SolvedCatRig) {
         let sinE = CatRigSpec.sinElev
         let cosE = CatRigSpec.cosElev
         let forwardDot = rig.headAxisZ.y * sinE + rig.headAxisZ.z * cosE
@@ -1737,7 +1828,7 @@ public enum CatRenderer {
     }
 
     private static func strokeDecal(
-        in ctx: CGContext,
+        in ctx: any CatInk,
         pts: [DecalPoint],
         closed: Bool,
         width: Double,
@@ -1780,7 +1871,7 @@ public enum CatRenderer {
     }
 
     private static func drawFace(
-        in ctx: CGContext,
+        in ctx: any CatInk,
         ws: RigWorkspace,
         rig: SolvedCatRig,
         pose: CatPose,
@@ -1995,7 +2086,7 @@ public enum CatRenderer {
         return (r - floor(r)) * 2.0 - 1.0
     }
 
-    private static func drawTaperedInkLine(in ctx: CGContext, pts: [(Double, Double)], widthAt: (Double) -> Double) {
+    private static func drawTaperedInkLine(in ctx: any CatInk, pts: [(Double, Double)], widthAt: (Double) -> Double) {
         let n = pts.count
         guard n >= 2 else { return }
         var sideA: [CGPoint] = []
@@ -2031,7 +2122,7 @@ public enum CatRenderer {
     }
 
     private static func drawStickerShape(
-        in ctx: CGContext,
+        in ctx: any CatInk,
         buildPath: () -> Void,
         fillColor: CGColor?,
         strokeColor: CGColor?,
@@ -2057,7 +2148,7 @@ public enum CatRenderer {
     }
 
     private static func drawMeowBubble(
-        in ctx: CGContext,
+        in ctx: any CatInk,
         rig: SolvedCatRig,
         fx: CatFXState,
         viewBounds: (Double, Double, Double, Double)?
@@ -2192,17 +2283,14 @@ public enum CatRenderer {
     }
 
     private static func drawFX(
-        in ctx: CGContext,
+        in ctx: any CatInk,
         rig: SolvedCatRig,
         pose: CatPose,
         layer: FXLayer,
         viewBounds: (Double, Double, Double, Double)?
     ) {
         let fx = pose.fx
-        guard fx.zzz > 0.01 || fx.hearts > 0.01 || fx.stars > 0.01 ||
-              fx.impactL > 0.01 || fx.impactR > 0.01 || fx.purr > 0.01 || fx.meow > 0.01 else {
-            return
-        }
+        guard fx.isVisible else { return }
         let gPhase = fx.phase - floor(fx.phase)
         let isFront = layer == .front
         let isBack = layer == .back
@@ -2384,7 +2472,7 @@ public enum CatRenderer {
 
     // MARK: - 5-Color Skeleton Debug Overlay (`xV`)
 
-    private static func drawBones(in ctx: CGContext, rig: SolvedCatRig, scale: Double) {
+    private static func drawBones(in ctx: any CatInk, rig: SolvedCatRig, scale: Double) {
         let invScale = 1.0 / max(0.25, scale)
         ctx.saveGState()
         ctx.setLineCap(.round)
@@ -2427,5 +2515,54 @@ public enum CatRenderer {
         chain([rig.head, rig.earR.base, rig.earR.tip], color: mint)
         chain([rig.pelvis, rig.spine, rig.chest, rig.neck, rig.head], color: amber)
         ctx.restoreGState()
+    }
+}
+
+private extension CatFXState {
+    var isVisible: Bool {
+        zzz > 0.01 || hearts > 0.01 || stars > 0.01 || impactL > 0.01 || impactR > 0.01 ||
+        purr > 0.01 || meow > 0.01
+    }
+}
+
+extension CatRenderer {
+    /// Project the same bones and decals as draw(in:). No bitmap or contour
+    /// samples pass back from the GPU to prepare the next frame.
+    static func prepare(_ scene: MetalScene, width: Int, height: Int, pose rawPose: CatPose,
+                        yaw: Double, ppu: Double, scale: Double, options: RenderOptions) {
+        var pose = rawPose
+        pose.root.yaw += yaw
+        let rig = CatRigSolver.solve(pose)
+        let ws = scene.workspace
+        ws.buildEllipsoids(rig: rig, pose: pose, hi: false)
+        let rigScale = CatProjection.rigScale(for: ppu)
+        let unit = rigScale * scale
+        ws.ensureGrid(scale: unit, allocate: false)
+        let anchor = Double(height) / 2 + ppu * scale * CatProjection.renderAnchorYFactor
+        let half = Double(width) / 2 / unit
+        let view = (-half, -anchor / unit, half, (Double(height) - anchor) / unit)
+        scene.project(ws, rig: rig, pose: pose, unit: unit, anchor: anchor,
+                      width: width, height: height, options: options)
+
+        let ink = scene.ink
+        let palette = CatPalette.palette(for: options.coat)
+        drawFX(in: ink, rig: rig, pose: pose, layer: .back, viewBounds: view)
+        if options.stickerOutlineScale > 0.01 {
+            ink.mask(.outline, bounds: scene.bounds, color: palette.sticker)
+        }
+        ink.mask(.fur, bounds: scene.bounds, color: palette.fur)
+        ink.clipToFur = true
+        ink.saveGState()
+        if let stripe = palette.stripe {
+            drawStripes(in: ink, ws: ws, rig: rig, pose: pose, stripeColor: stripe, hi: false)
+        } else if options.coat == .tuxedo {
+            drawTuxedoMarkings(in: ink, rig: rig)
+        }
+        ink.restoreGState()
+        ink.clipToFur = false
+        drawFace(in: ink, ws: ws, rig: rig, pose: pose, palette: palette, effScale: unit, hi: false)
+        ink.mask(.rim, bounds: scene.bounds, color: palette.rim)
+        drawFX(in: ink, rig: rig, pose: pose, layer: .front, viewBounds: view)
+        if options.showBones { drawBones(in: ink, rig: rig, scale: rigScale) }
     }
 }

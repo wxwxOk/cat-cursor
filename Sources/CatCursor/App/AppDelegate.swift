@@ -66,6 +66,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var statusItem: NSStatusItem?
     private let popover = NSPopover()
+    private enum Suspension { case screens, sleep, session }
+    private var suspensions: Set<Suspension> = []
+    private var renderingActive: Bool { settings.isEnabled && suspensions.isEmpty }
     private var frameTimer: Timer?
     private var lastFrameTimestamp: CFTimeInterval = CACurrentMediaTime()
     private var cancellables: Set<AnyCancellable> = []
@@ -75,11 +78,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         setupMenuBar()
         bindSettings()
         setupMonitors()
-        startAnimationLoop()
-
-        if settings.isEnabled {
-            overlayWindow.show()
-        }
     }
 
     public func applicationWillTerminate(_ notification: Notification) {
@@ -170,11 +168,33 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             .store(in: &cancellables)
 
+        // Sleep and screen notifications can overlap. Resume only when all
+        // reasons have cleared, regardless of the order of wake notifications.
+        observeSuspension(.screens, start: NSWorkspace.screensDidSleepNotification, end: NSWorkspace.screensDidWakeNotification)
+        observeSuspension(.sleep, start: NSWorkspace.willSleepNotification, end: NSWorkspace.didWakeNotification)
+        observeSuspension(.session, start: NSWorkspace.sessionDidResignActiveNotification, end: NSWorkspace.sessionDidBecomeActiveNotification)
+
         NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
             .sink { [weak self] _ in
                 self?.refreshCornerAnchor()
             }
             .store(in: &cancellables)
+    }
+
+    private func observeSuspension(_ reason: Suspension, start: Notification.Name, end: Notification.Name) {
+        let workspace = NSWorkspace.shared.notificationCenter
+        for name in [start, end] {
+            workspace.publisher(for: name)
+                .sink { [weak self] _ in
+                    guard let self else { return }
+                    let wasActive = self.suspensions.isEmpty
+                    if name == start { self.suspensions.insert(reason) }
+                    else { self.suspensions.remove(reason) }
+                    guard wasActive != self.suspensions.isEmpty else { return }
+                    self.syncSettingsToSubsystems()
+                }
+                .store(in: &cancellables)
+        }
     }
 
     private static func computeCornerAnchor(pixelsPerUnit: Double) -> CGPoint {
@@ -206,7 +226,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             avoidTypingInput: settings.avoidTypingInput,
             cornerPlayEnabled: settings.cornerPlayEnabled
         )
-        let shouldMonitorDock = settings.isEnabled && settings.followMode == .cornerRest
+        let shouldMonitorDock = renderingActive && settings.followMode == .cornerRest
         dockMonitor.setActive(shouldMonitorDock)
         if shouldMonitorDock {
             stateMachine.updateCornerEnvironment(dockMonitor.latestEnvironment)
@@ -218,12 +238,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem?.button?.image = MenuBarIconRenderer.makeMenuBarTemplateIcon(isPaused: !settings.isEnabled)
         statusItem?.button?.toolTip = AppStrings(language: settings.language).appName
         inspectorController?.updateLanguage(settings.language)
-        if settings.isEnabled {
+        if renderingActive {
+            if frameTimer == nil { startAnimationLoop() }
             overlayWindow.show()
             if !settings.followMode.followsCursor {
                 pointerDotWindow.hide()
             }
         } else {
+            frameTimer?.invalidate()
+            frameTimer = nil
             soundEngine.syncState(clip: .idle, coat: settings.coat, dt: 1.0 / 60.0, active: false)
             overlayWindow.hide()
             pointerDotWindow.hide()
@@ -303,7 +326,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             self.stateMachine.updateCornerEnvironment(env)
             self.refreshCornerAnchor()
         }
-        dockMonitor.setActive(settings.isEnabled && settings.followMode == .cornerRest)
+        dockMonitor.setActive(renderingActive && settings.followMode == .cornerRest)
 
         volumeMonitor.onVolumeChange = { [weak self] volume, muted in
             guard let self, self.settings.isEnabled else { return }
@@ -317,9 +340,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private func startAnimationLoop() {
         lastFrameTimestamp = CACurrentMediaTime()
         let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.stepFrame()
-            }
+            // The timer runs exclusively on RunLoop.main.
+            MainActor.assumeIsolated { self?.stepFrame() }
         }
         RunLoop.main.add(timer, forMode: .common)
         frameTimer = timer
@@ -330,7 +352,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let dt = now - lastFrameTimestamp
         lastFrameTimestamp = now
 
-        guard settings.isEnabled else { return }
+        guard renderingActive else { return }
 
         // Periodically detect newly granted Accessibility trust so global typing/click monitors activate live.
         if inputMonitor.needsAccessibilityTrustRefresh {

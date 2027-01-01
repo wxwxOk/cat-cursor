@@ -91,7 +91,9 @@
 
 <br />
 
-与传统桌面宠物直接播放位图序列不同，`CatCursorCore` 完全基于纯 Swift 与 `CoreGraphics` 实时计算每一帧：
+`CatCursorCore` 在 CPU 上计算每帧的骨骼姿态。启动时，应用在支持的 Apple GPU 上用相同的姿势比较 Metal 和 Core Graphics 的耗时。Metal 更快时，桌面猫咪用它绘制轮廓、阴影和特效。Metal 不可用、较慢或运行失败时，应用使用 Core Graphics。
+
+桌面动画以每秒 60 次更新为目标。暂停、熄屏、系统睡眠或用户会话停用时，应用停止动画计时器。所有暂停条件解除后才恢复更新。
 
 1. **解析 3D 骨架与四肢 2-Bone IK（`CatSkeleton.swift`）**：实时解算骨盆、脊柱、胸腔、颈部、头部、双耳、四条二段式 IK 腿部与 12 节柔性尾巴，并经 22° 俯视正交 3/4 相机投影。
 2. **9 部件 SDF 融球与 Marching Squares 轮廓提取（`CatRenderer.swift`）**：将身体各部位投射为定向 3D 椭球并在 9 部件 SDF 网格上平滑融合（保留锐利耳尖与蜷缩腹部填充），随后提取统一矢量轮廓绘制白色贴纸描边与边缘高光。
@@ -147,7 +149,7 @@ open /Applications/CatCursor.app
 git clone https://github.com/wxwxOk/cat-cursor.git
 cd cat-cursor
 
-# 运行单元测试（16 项测试，覆盖全部 17 段动画、状态机、IK 与离屏渲染）
+# 运行单元测试，覆盖动画、状态机、骨骼和离屏渲染
 swift test
 
 # 编译 Release 版本、生成矢量 AppIcon.icns、打包音频资源并自签名输出 build/CatCursor.app
@@ -197,7 +199,7 @@ cat-cursor/
 │   │   ├── Core/CatSkeleton.swift           # 解析 3D 骨骼、2-Bone IK 与 22° 相机投影
 │   │   ├── Core/CatAnimations.swift         # 关键帧姿态求值与 3D 滚球合成
 │   │   ├── Core/CatStateMachine.swift       # 实时行为状态机与手势/晃动分析器
-│   │   └── Rendering/CatRenderer.swift      # 9 部件 SDF Marching Squares 渲染与漫画特效
+│   │   └── Rendering/                       # Core Graphics 和 Metal 渲染器
 │   └── CatCursor/                           # macOS AppKit / SwiftUI 菜单栏宿主应用
 │       ├── main.swift                       # 应用入口及离屏校验/导出参数
 │       ├── App/AppDelegate.swift            # 60Hz 主循环、状态栏图标与子系统协调
@@ -210,7 +212,8 @@ cat-cursor/
 │       ├── UI/MenuBarIconRenderer.swift     # 动态菜单栏模板图标渲染
 │       └── Resources/Sounds/                # 14 个原生猫咪 MP3 音效资源
 └── Tests/CatCursorTests/
-    └── CatCursorCoreTests.swift             # 运动学、状态机与渲染核心单元测试
+    ├── CatCursorCoreTests.swift             # 运动学、状态机与渲染核心单元测试
+    └── MetalRenderingTests.swift            # 两种渲染器的像素对比和共享纹理测试
 ```
 
 ---

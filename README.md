@@ -91,7 +91,9 @@
 
 <br />
 
-Unlike conventional cursor replacements that swap flat bitmap sheets, `CatCursorCore` synthesizes every frame procedurally on CPU via `CoreGraphics`:
+`CatCursorCore` computes the pose of the skeleton on the CPU. On supported Apple GPUs, the app times Metal and Core Graphics with the same poses at startup. If Metal is faster, it draws the contours, shadows, and effects for the desktop cat. The app uses Core Graphics if Metal is unavailable, slower, or fails at runtime.
+
+The desktop animation targets 60 updates per second. The app stops its animation timer when you pause it, the display or Mac sleeps, or your session becomes inactive. The timer restarts when all of these conditions clear.
 
 1. **Analytic 3D Skeleton & 2-Bone IK (`CatSkeleton.swift`)**: Solves pelvis, spine, chest, neck, head, articulated ears, 4 two-bone IK limbs, and a 12-segment spring-like tail projected through a 22° elevated orthographic 3/4 camera.
 2. **9-Part SDF Silhouette & Marching Squares (`CatRenderer.swift`)**: Projects body, limbs, tail, skull, and ears as oriented 3D ellipsoids, smooth-blends them across a 9-part Signed Distance Field with sharp ear-tip preservation and crouch belly fill, then traces clean vector contours for the unified die-cut white sticker outline and rim highlights.
@@ -147,7 +149,7 @@ Requires **macOS 14.0 (Sonoma)** or later and **Swift 6.0+** / Xcode Command Lin
 git clone https://github.com/wxwxOk/cat-cursor.git
 cd cat-cursor
 
-# Run unit tests (16 tests covering all 17 clips, state machine, IK, and offscreen rendering)
+# Run tests for animations, the state machine, the skeleton, and offscreen rendering
 swift test
 
 # Build release binary, generate AppIcon.icns, bundle audio assets, and ad-hoc sign build/CatCursor.app
@@ -197,7 +199,7 @@ cat-cursor/
 │   │   ├── Core/CatSkeleton.swift           # Analytic 3D skeleton, 2-bone IK & 22° projection
 │   │   ├── Core/CatAnimations.swift         # Keyframed pose evaluation & 3D roll synthesis
 │   │   ├── Core/CatStateMachine.swift       # Real-time behavioral brain & gesture analyzer
-│   │   └── Rendering/CatRenderer.swift      # 9-part SDF Marching Squares renderer & comic FX
+│   │   └── Rendering/                       # Core Graphics and Metal renderers
 │   └── CatCursor/                           # macOS AppKit / SwiftUI Menu Bar host application
 │       ├── main.swift                       # App entry + headless QA/icon/audio verification flags
 │       ├── App/AppDelegate.swift            # 60Hz loop, status bar item & subsystem wiring
@@ -210,7 +212,8 @@ cat-cursor/
 │       ├── UI/MenuBarIconRenderer.swift     # Dynamic macOS template status bar icon
 │       └── Resources/Sounds/                # 14 bundled MP3 cat recordings
 └── Tests/CatCursorTests/
-    └── CatCursorCoreTests.swift             # Core kinematics, state machine & rendering tests
+    ├── CatCursorCoreTests.swift             # Core kinematics, state machine & rendering tests
+    └── MetalRenderingTests.swift            # Pixel comparisons and shared texture tests
 ```
 
 ---
